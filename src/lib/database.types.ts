@@ -1,0 +1,731 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export type AppRole =
+  | "admin"
+  | "gestor"
+  | "operador"
+  | "seguros"
+  | "entregador";
+
+export type DocumentType =
+  | "balancete"
+  | "cota"
+  | "boleto"
+  | "nota"
+  | "boleto_nota"
+  | "recibo"
+  | "seguro"
+  | "outro";
+
+export type TriageBatchStatus = "aberto" | "fechado";
+export type DocumentStatus = "recebido" | "em_expedicao" | "entregue" | "arquivado";
+export type PayableStatus = "pendente" | "aprovado" | "pago" | "cancelado";
+export type AttachmentStatus = "sem_anexo" | "pendente_anexo" | "ok";
+export type NotificationEventType = "insurance_due" | "quota_overdue" | "assembly_notice";
+export type NotificationQueueStatus = "pending" | "sent" | "logged_test" | "failed";
+export type QuotaStatus = "pendente" | "parcial" | "completo";
+export type BalanceSheetStatus = "pendente" | "recebido" | "enviado" | "atrasado";
+export type AssemblyType = "AGO" | "AGE";
+export type AssemblyStatus = "agendada" | "convocada" | "realizada" | "cancelada";
+export type ShipmentStatus = "pendente" | "em_rota" | "entregue";
+
+type GenericTable<Row, Insert, Update> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+
+export type Database = {
+  __InternalSupabase: {
+    PostgrestVersion: "12";
+  };
+  public: {
+    Tables: {
+      organizations: GenericTable<
+        {
+          id: string;
+          name: string;
+          slug: string;
+          cnpj: string | null;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          name: string;
+          slug: string;
+          cnpj?: string | null;
+          active?: boolean;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          name?: string;
+          slug?: string;
+          cnpj?: string | null;
+          active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
+      profiles: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          full_name: string;
+          email: string;
+          role: AppRole;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id: string;
+          organization_id: string;
+          full_name: string;
+          email: string;
+          role: AppRole;
+          active?: boolean;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          full_name?: string;
+          email?: string;
+          role?: AppRole;
+          active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
+      condominiums: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          name: string;
+          cnpj: string;
+          manager_name: string;
+          manager_email: string;
+          address: string;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          name: string;
+          cnpj: string;
+          manager_name: string;
+          manager_email: string;
+          address: string;
+          active?: boolean;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          name?: string;
+          cnpj?: string;
+          manager_name?: string;
+          manager_email?: string;
+          address?: string;
+          active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
+      triage_batches: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          batch_date: string;
+          status: TriageBatchStatus;
+          closed_at: string | null;
+          closed_by: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          batch_date?: string;
+          status?: TriageBatchStatus;
+          closed_at?: string | null;
+          closed_by?: string | null;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          status?: TriageBatchStatus;
+          closed_at?: string | null;
+          closed_by?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      documents: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          triage_batch_id: string;
+          condominium_id: string;
+          type: DocumentType;
+          reference_month: string | null;
+          received_on: string;
+          due_date: string;
+          amount: number;
+          status: DocumentStatus;
+          sent_on: string | null;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          triage_batch_id: string;
+          condominium_id: string;
+          type: DocumentType;
+          reference_month?: string | null;
+          received_on?: string;
+          due_date: string;
+          amount?: number;
+          status?: DocumentStatus;
+          sent_on?: string | null;
+          notes?: string | null;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          type?: DocumentType;
+          reference_month?: string | null;
+          due_date?: string;
+          amount?: number;
+          status?: DocumentStatus;
+          sent_on?: string | null;
+          notes?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      payables: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          document_id: string | null;
+          condominium_id: string;
+          amount: number;
+          due_date: string;
+          status: PayableStatus;
+          paid_on: string | null;
+          approved_by: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          document_id?: string | null;
+          condominium_id: string;
+          amount: number;
+          due_date: string;
+          status?: PayableStatus;
+          paid_on?: string | null;
+          approved_by?: string | null;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          amount?: number;
+          due_date?: string;
+          status?: PayableStatus;
+          paid_on?: string | null;
+          approved_by?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      report_recipients: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          name: string;
+          email: string;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          name: string;
+          email: string;
+          active?: boolean;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          name?: string;
+          email?: string;
+          active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
+      report_runs: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          report_date: string;
+          report_type: string;
+          recipients: string[];
+          total_items: number;
+          total_amount: number;
+          triggered_by: string;
+          status: string;
+          error_message: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          report_date: string;
+          report_type?: string;
+          recipients?: string[];
+          total_items?: number;
+          total_amount?: number;
+          triggered_by: string;
+          status: string;
+          error_message?: string | null;
+          created_by?: string | null;
+        },
+        {
+          status?: string;
+          error_message?: string | null;
+        }
+      >;
+      insurance_policies: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          condominium_id: string;
+          insurer: string;
+          policy_number: string;
+          start_date: string;
+          end_date: string;
+          effective_due_date: string;
+          premium: number;
+          installments_count: number;
+          attachment_path: string | null;
+          attachment_share_url: string | null;
+          attachment_status: AttachmentStatus;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          condominium_id: string;
+          insurer: string;
+          policy_number: string;
+          start_date: string;
+          end_date: string;
+          effective_due_date: string;
+          premium?: number;
+          installments_count?: number;
+          attachment_path?: string | null;
+          attachment_share_url?: string | null;
+          attachment_status?: AttachmentStatus;
+          notes?: string | null;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          insurer?: string;
+          policy_number?: string;
+          start_date?: string;
+          end_date?: string;
+          effective_due_date?: string;
+          premium?: number;
+          installments_count?: number;
+          attachment_path?: string | null;
+          attachment_share_url?: string | null;
+          attachment_status?: AttachmentStatus;
+          notes?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      policy_installments: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          policy_id: string;
+          installment_number: number;
+          due_date: string;
+          amount: number;
+          paid_on: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          policy_id: string;
+          installment_number: number;
+          due_date: string;
+          amount: number;
+          paid_on?: string | null;
+          created_by?: string | null;
+        },
+        {
+          due_date?: string;
+          amount?: number;
+          paid_on?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      notification_rules: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          event_type: NotificationEventType;
+          days_before: number[];
+          target_role: AppRole;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          event_type: NotificationEventType;
+          days_before: number[];
+          target_role: AppRole;
+          active?: boolean;
+          created_by?: string | null;
+        },
+        {
+          days_before?: number[];
+          target_role?: AppRole;
+          active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
+      notification_queue: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          rule_id: string;
+          entity_type: string;
+          entity_id: string;
+          days_before: number;
+          target_emails: string[];
+          subject: string;
+          body_html: string;
+          status: NotificationQueueStatus;
+          attempts: number;
+          next_attempt_at: string;
+          last_error: string | null;
+          created_at: string;
+          updated_at: string;
+        },
+        {
+          organization_id: string;
+          rule_id: string;
+          entity_type: string;
+          entity_id: string;
+          days_before: number;
+          target_emails: string[];
+          subject: string;
+          body_html: string;
+          status?: NotificationQueueStatus;
+        },
+        {
+          status?: NotificationQueueStatus;
+          attempts?: number;
+          next_attempt_at?: string;
+          last_error?: string | null;
+        }
+      >;
+      notification_log: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          rule_id: string;
+          entity_type: string;
+          entity_id: string;
+          days_before: number;
+          recipients: string[];
+          status: string;
+          sent_at: string;
+          created_at: string;
+        },
+        {
+          organization_id: string;
+          rule_id: string;
+          entity_type: string;
+          entity_id: string;
+          days_before: number;
+          recipients: string[];
+          status?: string;
+        },
+        never
+      >;
+      quota_controls: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          condominium_id: string;
+          reference_month: string;
+          expected_qty: number;
+          received_qty: number;
+          due_date: string;
+          status: QuotaStatus;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          condominium_id: string;
+          reference_month: string;
+          expected_qty: number;
+          received_qty: number;
+          due_date: string;
+          status: QuotaStatus;
+          notes?: string | null;
+          created_by?: string | null;
+        },
+        {
+          expected_qty?: number;
+          received_qty?: number;
+          due_date?: string;
+          status?: QuotaStatus;
+          notes?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      balance_sheets: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          condominium_id: string;
+          reference_month: string;
+          received_on: string | null;
+          due_date: string;
+          sent_on: string | null;
+          status: BalanceSheetStatus;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          condominium_id: string;
+          reference_month: string;
+          received_on?: string | null;
+          due_date: string;
+          sent_on?: string | null;
+          status?: BalanceSheetStatus;
+          notes?: string | null;
+          created_by?: string | null;
+        },
+        {
+          received_on?: string | null;
+          due_date?: string;
+          sent_on?: string | null;
+          status?: BalanceSheetStatus;
+          notes?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      assemblies: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          condominium_id: string;
+          type: AssemblyType;
+          assembly_date: string;
+          notice_deadline: string;
+          status: AssemblyStatus;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          condominium_id: string;
+          type: AssemblyType;
+          assembly_date: string;
+          notice_deadline: string;
+          status?: AssemblyStatus;
+          notes?: string | null;
+          created_by?: string | null;
+        },
+        {
+          type?: AssemblyType;
+          assembly_date?: string;
+          notice_deadline?: string;
+          status?: AssemblyStatus;
+          notes?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      shipments: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          document_id: string | null;
+          condominium_id: string;
+          description: string;
+          sent_on: string;
+          assigned_to: string | null;
+          delivered_at: string | null;
+          delivered_by: string | null;
+          receiver_name: string | null;
+          status: ShipmentStatus;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          document_id?: string | null;
+          condominium_id: string;
+          description: string;
+          sent_on?: string;
+          assigned_to?: string | null;
+          status?: ShipmentStatus;
+          created_by?: string | null;
+        },
+        {
+          assigned_to?: string | null;
+          delivered_at?: string | null;
+          delivered_by?: string | null;
+          receiver_name?: string | null;
+          status?: ShipmentStatus;
+          deleted_at?: string | null;
+        }
+      >;
+      organization_settings: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          daily_email_limit: number;
+          daily_report_time: string;
+          plan: string;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          organization_id: string;
+          daily_email_limit?: number;
+          daily_report_time?: string;
+          plan?: string;
+          created_by?: string | null;
+        },
+        {
+          daily_email_limit?: number;
+          daily_report_time?: string;
+          plan?: string;
+          deleted_at?: string | null;
+        }
+      >;
+      audit_log: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          table_name: string;
+          record_id: string;
+          action: string;
+          old_data: Json | null;
+          new_data: Json | null;
+          performed_by: string | null;
+          created_at: string;
+        },
+        {
+          organization_id: string;
+          table_name: string;
+          record_id: string;
+          action: string;
+          old_data?: Json | null;
+          new_data?: Json | null;
+          performed_by?: string | null;
+        },
+        never
+      >;
+    };
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      current_org_id: {
+        Args: Record<PropertyKey, never>;
+        Returns: string;
+      };
+      current_role: {
+        Args: Record<PropertyKey, never>;
+        Returns: AppRole;
+      };
+      enqueue_due_notifications: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+    };
+    Enums: {
+      app_role: AppRole;
+      document_type: DocumentType;
+      triage_batch_status: TriageBatchStatus;
+      document_status: DocumentStatus;
+      payable_status: PayableStatus;
+      attachment_status: AttachmentStatus;
+      notification_event_type: NotificationEventType;
+      notification_queue_status: NotificationQueueStatus;
+      quota_status: QuotaStatus;
+      balance_sheet_status: BalanceSheetStatus;
+      assembly_type: AssemblyType;
+      assembly_status: AssemblyStatus;
+      shipment_status: ShipmentStatus;
+    };
+    CompositeTypes: {
+      [_ in never]: never;
+    };
+  };
+};
