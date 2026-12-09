@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -11,10 +12,12 @@ import {
   FileSpreadsheet,
   Home,
   LogOut,
+  Menu,
   PackageCheck,
   Settings,
   ShieldCheck,
   Truck,
+  X,
 } from "lucide-react";
 import type { AppRole } from "@/src/lib/database.types";
 import { cn } from "@/src/lib/utils";
@@ -35,7 +38,6 @@ interface NavItem {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   roles: AppRole[];
-  ready: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -44,77 +46,66 @@ const NAV_ITEMS: NavItem[] = [
     label: "Visão Geral",
     icon: Home,
     roles: ["admin", "gestor", "operador", "seguros", "entregador"],
-    ready: true,
   },
   {
     href: "/condominios",
     label: "Condomínios",
     icon: Building2,
     roles: ["admin", "gestor", "operador", "seguros"],
-    ready: true,
   },
   {
     href: "/triagem",
     label: "Triagem",
     icon: ClipboardList,
     roles: ["admin", "gestor", "operador"],
-    ready: true,
   },
   {
     href: "/seguros",
     label: "Seguros",
     icon: ShieldCheck,
     roles: ["admin", "gestor", "seguros"],
-    ready: true,
   },
   {
     href: "/cotas",
     label: "Cotas",
     icon: FileSpreadsheet,
     roles: ["admin", "gestor", "operador"],
-    ready: true,
   },
   {
     href: "/balancetes",
     label: "Balancetes",
     icon: FileBarChart,
     roles: ["admin", "gestor", "operador"],
-    ready: true,
   },
   {
     href: "/assembleias",
     label: "Assembleias",
     icon: CalendarDays,
     roles: ["admin", "gestor", "operador"],
-    ready: true,
   },
   {
     href: "/contas-a-pagar",
     label: "Contas a Pagar",
     icon: CreditCard,
     roles: ["admin", "gestor"],
-    ready: true,
   },
   {
     href: "/expedicao",
     label: "Expedição",
     icon: Truck,
     roles: ["admin", "gestor", "operador", "entregador"],
-    ready: true,
   },
   {
     href: "/relatorios",
     label: "Relatórios",
     icon: PackageCheck,
     roles: ["admin", "gestor"],
-    ready: true,
   },
   {
     href: "/configuracoes",
     label: "Configurações",
     icon: Settings,
     roles: ["admin"],
-    ready: true,
   },
 ];
 
@@ -126,68 +117,74 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role));
 
+  const renderLinks = (onNavigate?: () => void) =>
+    visibleItems.map((item) => {
+      const Icon = item.icon;
+      const active =
+        item.href === "/"
+          ? pathname === "/"
+          : pathname.startsWith(item.href);
+
+      return (
+        <Link
+          key={item.href}
+          href={item.href}
+          prefetch={true}
+          onClick={onNavigate}
+          className={cn(
+            "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
+            active
+              ? "bg-[#ea4c00] text-white shadow-xs"
+              : "text-[#4d4d4d] hover:bg-[#fff4ed] hover:text-[#ea4c00]",
+          )}
+        >
+          <Icon
+            className={cn(
+              "h-4 w-4 shrink-0 transition-colors",
+              active
+                ? "text-white"
+                : "text-neutral-400 group-hover:text-[#ea4c00]",
+            )}
+          />
+          {item.label}
+        </Link>
+      );
+    });
+
   return (
-    <div className="flex min-h-screen bg-slate-50">
-      <aside className="hidden w-64 flex-col border-r border-slate-200 bg-white md:flex">
-        <div className="border-b border-slate-200 px-5 py-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            Organização
-          </p>
-          <p className="mt-0.5 truncate text-sm font-semibold text-slate-900">
-            {organizationName}
-          </p>
+    <div className="flex min-h-screen bg-white">
+      {/* Sidebar Desktop */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-neutral-200 bg-white md:flex">
+        <div className="border-b border-neutral-200 px-5 py-4">
+          <div className="flex items-center justify-center py-1">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo-indik.png"
+              alt="Indik Assessoria Imobiliária"
+              className="h-12 w-auto object-contain"
+            />
+          </div>
+          <div className="mt-3 rounded-lg bg-[#fff4ed] px-3 py-2 text-center border border-[#fed7aa]/70">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#ea4c00]">
+              Organização Ativa
+            </p>
+            <p className="truncate text-xs font-semibold text-[#4d4d4d]">
+              {organizationName}
+            </p>
+          </div>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
-
-            if (!item.ready) {
-              return (
-                <div
-                  key={item.href}
-                  className="flex items-center justify-between rounded-md px-3 py-2 text-sm text-slate-400"
-                  title="Disponível nas próximas fases"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4" />
-                    {item.label}
-                  </span>
-                  <span className="text-[10px] uppercase tracking-wide">
-                    Em breve
-                  </span>
-                </div>
-              );
-            }
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                  active
-                    ? "bg-slate-900 text-white"
-                    : "text-slate-700 hover:bg-slate-100",
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </Link>
-            );
-          })}
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+          {renderLinks()}
         </nav>
 
-        <div className="border-t border-slate-200 p-4">
+        <div className="border-t border-neutral-200 bg-neutral-50/60 p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-slate-900">
+              <p className="truncate text-sm font-semibold text-[#262626]">
                 {userName}
               </p>
             </div>
@@ -207,24 +204,47 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="flex flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 md:hidden">
-          <div>
-            <p className="text-sm font-semibold text-slate-900">
-              {organizationName}
-            </p>
-            <p className="text-xs text-slate-500">
-              {userName} · {roleLabel}
-            </p>
+      {/* Main Content */}
+      <div className="flex flex-1 flex-col bg-white">
+        {/* Barra superior de destaque laranja sutil */}
+        <div className="h-1 w-full bg-gradient-to-r from-[#ea4c00] via-[#ff6a1a] to-[#ea4c00]" />
+
+        {/* Mobile Header */}
+        <header className="flex items-center justify-between border-b border-neutral-200 bg-white px-4 py-3 md:hidden">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen((v) => !v)}
+              className="rounded-lg border border-neutral-200 p-2 text-[#4d4d4d]"
+              aria-label="Abrir menu"
+            >
+              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo-indik.png"
+              alt="Indik"
+              className="h-8 w-auto object-contain"
+            />
           </div>
-          <form action={logoutAction}>
-            <Button type="submit" variant="outline" size="sm">
-              Sair
-            </Button>
-          </form>
+          <Badge>{roleLabel}</Badge>
         </header>
 
-        <main className="flex-1 p-6">{children}</main>
+        {mobileOpen && (
+          <div className="border-b border-neutral-200 bg-white p-3 md:hidden">
+            <nav className="space-y-1">{renderLinks(() => setMobileOpen(false))}</nav>
+            <div className="mt-3 border-t border-neutral-200 pt-3">
+              <form action={logoutAction}>
+                <Button type="submit" variant="outline" size="sm" className="w-full">
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sair ({userName})
+                </Button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        <main className="flex-1 bg-white p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );

@@ -6,9 +6,9 @@ interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 const variantMap: Record<NonNullable<BadgeProps["variant"]>, string> = {
-  default: "bg-slate-100 text-slate-800 border-slate-200",
+  default: "bg-[#fff4ed] text-[#c2410c] border-[#fed7aa]",
   success: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  muted: "bg-slate-50 text-slate-500 border-slate-200",
+  muted: "bg-neutral-100 text-neutral-600 border-neutral-200",
   danger: "bg-red-50 text-red-700 border-red-200",
 };
 
