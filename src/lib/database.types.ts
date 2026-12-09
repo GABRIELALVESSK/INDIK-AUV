@@ -34,6 +34,7 @@ export type BalanceSheetStatus = "pendente" | "recebido" | "enviado" | "atrasado
 export type AssemblyType = "AGO" | "AGE";
 export type AssemblyStatus = "agendada" | "convocada" | "realizada" | "cancelada";
 export type ShipmentStatus = "pendente" | "em_rota" | "entregue";
+export type ShipmentOperationType = "entrega" | "retirada";
 
 type GenericTable<Row, Insert, Update> = {
   Row: Row;
@@ -117,6 +118,7 @@ export type Database = {
           manager_name: string;
           manager_email: string;
           address: string;
+          default_visit_time: string | null;
           active: boolean;
           created_at: string;
           updated_at: string;
@@ -131,6 +133,7 @@ export type Database = {
           manager_name: string;
           manager_email: string;
           address: string;
+          default_visit_time?: string | null;
           active?: boolean;
           created_by?: string | null;
           deleted_at?: string | null;
@@ -141,6 +144,7 @@ export type Database = {
           manager_name?: string;
           manager_email?: string;
           address?: string;
+          default_visit_time?: string | null;
           active?: boolean;
           deleted_at?: string | null;
         }
@@ -610,8 +614,11 @@ export type Database = {
           organization_id: string;
           document_id: string | null;
           condominium_id: string;
+          operation_type: ShipmentOperationType;
           description: string;
+          notes: string | null;
           sent_on: string;
+          scheduled_time: string | null;
           assigned_to: string | null;
           delivered_at: string | null;
           delivered_by: string | null;
@@ -627,13 +634,20 @@ export type Database = {
           organization_id: string;
           document_id?: string | null;
           condominium_id: string;
+          operation_type?: ShipmentOperationType;
           description: string;
+          notes?: string | null;
           sent_on?: string;
+          scheduled_time?: string | null;
           assigned_to?: string | null;
           status?: ShipmentStatus;
           created_by?: string | null;
         },
         {
+          operation_type?: ShipmentOperationType;
+          description?: string;
+          notes?: string | null;
+          scheduled_time?: string | null;
           assigned_to?: string | null;
           delivered_at?: string | null;
           delivered_by?: string | null;

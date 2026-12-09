@@ -131,7 +131,7 @@ export function CondominiumsManager({
                   <th className="px-4 py-3">Condomínio</th>
                   <th className="px-4 py-3">CNPJ</th>
                   <th className="px-4 py-3">Gestor</th>
-                  <th className="px-4 py-3">Endereço</th>
+                  <th className="px-4 py-3">Endereço / Horário</th>
                   <th className="px-4 py-3">Status</th>
                   {canManage && <th className="px-4 py-3 text-right">Ações</th>}
                 </tr>
@@ -162,7 +162,12 @@ export function CondominiumsManager({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600">
-                        {row.address}
+                        <div>{row.address}</div>
+                        {row.default_visit_time && (
+                          <div className="text-xs font-medium text-[#ea4c00]">
+                            Passagem padrão: {row.default_visit_time}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <Badge variant={row.active ? "success" : "muted"}>
@@ -275,17 +280,31 @@ export function CondominiumsManager({
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="active">Status</Label>
-                <select
-                  id="active"
-                  name="active"
-                  defaultValue={editing?.active === false ? "false" : "true"}
-                  className="flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
-                >
-                  <option value="true">Ativo</option>
-                  <option value="false">Inativo</option>
-                </select>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="default_visit_time">
+                    Horário Padrão de Passagem (opcional)
+                  </Label>
+                  <Input
+                    id="default_visit_time"
+                    name="default_visit_time"
+                    type="time"
+                    defaultValue={editing?.default_visit_time ?? ""}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="active">Status</Label>
+                  <select
+                    id="active"
+                    name="active"
+                    defaultValue={editing?.active === false ? "false" : "true"}
+                    className="flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ea4c00]"
+                  >
+                    <option value="true">Ativo</option>
+                    <option value="false">Inativo</option>
+                  </select>
+                </div>
               </div>
 
               {errorMsg && (

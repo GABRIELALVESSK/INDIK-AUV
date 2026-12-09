@@ -7,6 +7,7 @@ import {
   type ReportRecipientRow,
 } from "@/src/services/report.service";
 import { upsertNotificationRule } from "@/src/services/settings.service";
+import { createCourier } from "@/src/services/shipments.service";
 import type {
   AppRole,
   NotificationEventType,
@@ -56,5 +57,19 @@ export async function saveNotificationRuleAction(formData: FormData) {
   });
 
   if (res.ok) revalidatePath("/configuracoes");
+  return res;
+}
+
+export async function createCourierAction(formData: FormData) {
+  const res = await createCourier({
+    full_name: String(formData.get("full_name") ?? ""),
+    email: String(formData.get("email") ?? ""),
+    password: String(formData.get("password") ?? ""),
+  });
+
+  if (res.ok) {
+    revalidatePath("/configuracoes");
+    revalidatePath("/expedicao");
+  }
   return res;
 }

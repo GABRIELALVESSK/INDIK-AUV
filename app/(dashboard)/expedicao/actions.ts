@@ -1,15 +1,30 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createShipment } from "@/src/services/shipments.service";
+import {
+  createShipment,
+  softDeleteShipment,
+} from "@/src/services/shipments.service";
+import type { ShipmentOperationType } from "@/src/lib/database.types";
 
 export async function createShipmentAction(formData: FormData) {
   const res = await createShipment({
     condominium_id: String(formData.get("condominium_id") ?? ""),
+    operation_type: String(
+      formData.get("operation_type") ?? "entrega",
+    ) as ShipmentOperationType,
     description: String(formData.get("description") ?? ""),
+    notes: String(formData.get("notes") ?? "") || null,
     sent_on: String(formData.get("sent_on") ?? ""),
+    scheduled_time: String(formData.get("scheduled_time") ?? "") || null,
     assigned_to: String(formData.get("assigned_to") ?? "") || null,
   });
+  if (res.ok) revalidatePath("/expedicao");
+  return res;
+}
+
+export async function deleteShipmentAction(id: string) {
+  const res = await softDeleteShipment(id);
   if (res.ok) revalidatePath("/expedicao");
   return res;
 }

@@ -106,13 +106,50 @@ export const assemblySchema = z
 
 export const shipmentCreateSchema = z.object({
   condominium_id: z.string().uuid("Selecione um condomínio válido."),
+  operation_type: z.enum(["entrega", "retirada"]).default("entrega"),
   description: z
     .string()
     .trim()
-    .min(2, "Descreva o documento enviado.")
-    .max(200),
+    .min(2, "Descreva a tarefa/documento.")
+    .max(250),
+  notes: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
   sent_on: isoDate,
-  assigned_to: z.string().uuid().nullable().optional(),
+  scheduled_time: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine(
+      (v) => v === null || /^([01]\d|2[0-3]):[0-5]\d$/.test(v),
+      "Informe um horário válido (HH:MM).",
+    ),
+  assigned_to: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine(
+      (v) => v === null || z.string().uuid().safeParse(v).success,
+      "Entregador inválido.",
+    ),
+});
+
+export const courierCreateSchema = z.object({
+  full_name: z
+    .string()
+    .trim()
+    .min(2, "Informe o nome do entregador.")
+    .max(120),
+  email: z.string().trim().email("Informe um e-mail válido.").toLowerCase(),
+  password: z.string().min(6, "A senha deve ter pelo menos 6 caracteres."),
 });
 
 export const shipmentDeliverSchema = z.object({

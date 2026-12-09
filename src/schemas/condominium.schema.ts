@@ -51,6 +51,16 @@ export const condominiumInputSchema = z.object({
     .trim()
     .min(5, "O endereço deve ter pelo menos 5 caracteres.")
     .max(250, "O endereço deve ter no máximo 250 caracteres."),
+  default_visit_time: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine(
+      (v) => v === null || /^([01]\d|2[0-3]):[0-5]\d$/.test(v),
+      "Informe um horário válido (HH:MM).",
+    ),
   active: z.boolean().default(true),
 });
 

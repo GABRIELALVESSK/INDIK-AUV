@@ -16,6 +16,7 @@ export async function createCondominiumAction(formData: FormData): Promise<Servi
     manager_name: String(formData.get("manager_name") ?? ""),
     manager_email: String(formData.get("manager_email") ?? ""),
     address: String(formData.get("address") ?? ""),
+    default_visit_time: String(formData.get("default_visit_time") ?? "") || null,
     active: formData.get("active") !== "false",
   });
 
@@ -34,6 +35,7 @@ export async function updateCondominiumAction(formData: FormData): Promise<Servi
     manager_name: String(formData.get("manager_name") ?? ""),
     manager_email: String(formData.get("manager_email") ?? ""),
     address: String(formData.get("address") ?? ""),
+    default_visit_time: String(formData.get("default_visit_time") ?? "") || null,
     active: formData.get("active") !== "false",
   });
 
