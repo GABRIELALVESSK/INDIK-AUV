@@ -114,10 +114,12 @@ export type Database = {
           id: string;
           organization_id: string;
           name: string;
-          cnpj: string;
-          manager_name: string;
-          manager_email: string;
+          cnpj: string | null;
+          manager_name: string | null;
+          manager_email: string | null;
           address: string;
+          external_code: string | null;
+          units_count: number | null;
           default_visit_time: string | null;
           active: boolean;
           created_at: string;
@@ -129,10 +131,12 @@ export type Database = {
           id?: string;
           organization_id: string;
           name: string;
-          cnpj: string;
-          manager_name: string;
-          manager_email: string;
+          cnpj?: string | null;
+          manager_name?: string | null;
+          manager_email?: string | null;
           address: string;
+          external_code?: string | null;
+          units_count?: number | null;
           default_visit_time?: string | null;
           active?: boolean;
           created_by?: string | null;
@@ -140,10 +144,12 @@ export type Database = {
         },
         {
           name?: string;
-          cnpj?: string;
-          manager_name?: string;
-          manager_email?: string;
+          cnpj?: string | null;
+          manager_name?: string | null;
+          manager_email?: string | null;
           address?: string;
+          external_code?: string | null;
+          units_count?: number | null;
           default_visit_time?: string | null;
           active?: boolean;
           deleted_at?: string | null;
@@ -230,6 +236,7 @@ export type Database = {
           id: string;
           organization_id: string;
           document_id: string | null;
+          route_id: string | null;
           condominium_id: string;
           amount: number;
           due_date: string;
@@ -245,6 +252,7 @@ export type Database = {
           id?: string;
           organization_id: string;
           document_id?: string | null;
+          route_id?: string | null;
           condominium_id: string;
           amount: number;
           due_date: string;
@@ -608,11 +616,73 @@ export type Database = {
           deleted_at?: string | null;
         }
       >;
+      delivery_routes: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          name: string;
+          default_courier_id: string | null;
+          default_courier_name: string | null;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          name: string;
+          default_courier_id?: string | null;
+          default_courier_name?: string | null;
+          active?: boolean;
+          created_by?: string | null;
+        },
+        {
+          name?: string;
+          default_courier_id?: string | null;
+          default_courier_name?: string | null;
+          active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
+      delivery_route_stops: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          route_id: string;
+          condominium_id: string;
+          stop_order: number;
+          scheduled_time: string;
+          active: boolean;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          route_id: string;
+          condominium_id: string;
+          stop_order: number;
+          scheduled_time: string;
+          active?: boolean;
+          created_by?: string | null;
+        },
+        {
+          stop_order?: number;
+          scheduled_time?: string;
+          active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
       shipments: GenericTable<
         {
           id: string;
           organization_id: string;
           document_id: string | null;
+          route_id: string | null;
           condominium_id: string;
           operation_type: ShipmentOperationType;
           description: string;
@@ -633,6 +703,7 @@ export type Database = {
           id?: string;
           organization_id: string;
           document_id?: string | null;
+          route_id?: string | null;
           condominium_id: string;
           operation_type?: ShipmentOperationType;
           description: string;

@@ -38,9 +38,9 @@ export function CondominiumsManager({
     return items.filter(
       (item) =>
         item.name.toLowerCase().includes(q) ||
-        item.manager_name.toLowerCase().includes(q) ||
-        item.manager_email.toLowerCase().includes(q) ||
-        (digits.length > 0 && item.cnpj.includes(digits)),
+        (item.manager_name ?? "").toLowerCase().includes(q) ||
+        (item.manager_email ?? "").toLowerCase().includes(q) ||
+        (digits.length > 0 && (item.cnpj ?? "").includes(digits)),
     );
   }, [items, search]);
 
@@ -153,13 +153,15 @@ export function CondominiumsManager({
                         {row.name}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-600">
-                        {formatCnpj(row.cnpj)}
+                        {row.cnpj ? formatCnpj(row.cnpj) : "-"}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="text-slate-900">{row.manager_name}</div>
-                        <div className="text-xs text-slate-500">
-                          {row.manager_email}
-                        </div>
+                        <div className="text-slate-900">{row.manager_name ?? "-"}</div>
+                        {row.manager_email && (
+                          <div className="text-xs text-slate-500">
+                            {row.manager_email}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-600">
                         <div>{row.address}</div>
@@ -238,13 +240,12 @@ export function CondominiumsManager({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="cnpj">CNPJ</Label>
+                <Label htmlFor="cnpj">CNPJ (opcional)</Label>
                 <Input
                   id="cnpj"
                   name="cnpj"
                   placeholder="00.000.000/0000-00"
-                  defaultValue={editing ? formatCnpj(editing.cnpj) : ""}
-                  required
+                  defaultValue={editing?.cnpj ? formatCnpj(editing.cnpj) : ""}
                 />
               </div>
 
@@ -255,7 +256,6 @@ export function CondominiumsManager({
                     id="manager_name"
                     name="manager_name"
                     defaultValue={editing?.manager_name ?? ""}
-                    required
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -265,7 +265,6 @@ export function CondominiumsManager({
                     name="manager_email"
                     type="email"
                     defaultValue={editing?.manager_email ?? ""}
-                    required
                   />
                 </div>
               </div>

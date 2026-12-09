@@ -17,7 +17,23 @@ export type ShipmentWithCondo =
     condominium_name: string;
     condominium_address: string;
     assigned_name: string | null;
+    route_name: string | null;
   };
+
+export interface DeliveryRouteStopOption {
+  id: string;
+  condominium_id: string;
+  condominium_name: string;
+  stop_order: number;
+  scheduled_time: string;
+}
+
+export interface DeliveryRouteWithStops {
+  id: string;
+  name: string;
+  default_courier_name: string | null;
+  stops: DeliveryRouteStopOption[];
+}
 
 export interface CourierOption {
   id: string;
@@ -28,6 +44,127 @@ export interface CourierOption {
 
 const DISPATCH_ROLES = new Set(["admin", "gestor", "operador"]);
 const DELETE_ROLES = new Set(["admin", "gestor"]);
+
+export async function listDeliveryRoutes(): Promise<
+  ServiceResult<DeliveryRouteWithStops[]>
+> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+
+  const supabase = await createSupabaseServerClient();
+  const [{ data: routes, error: rErr }, { data: stops, error: sErr }] =
+    await Promise.all([
+      supabase
+        .from("delivery_routes")
+        .select("*")
+        .is("deleted_at", null)
+        .eq("active", true)
+        .order("name", { ascending: true }),
+      supabase
+        .from("delivery_route_stops")
+        .select("*, condominiums(name)")
+        .is("deleted_at", null)
+        .eq("active", true)
+        .order("stop_order", { ascending: true }),
+    ]);
+
+  if (rErr || sErr) {
+    return { ok: true, data: [] };
+  }
+
+  const stopsByRoute = new Map<string, DeliveryRouteStopOption[]>();
+  for (const s of stops ?? []) {
+    const condo = s.condominiums as unknown as { name: string } | null;
+    const list = stopsByRoute.get(s.route_id) ?? [];
+    list.push({
+      id: s.id,
+      condominium_id: s.condominium_id,
+      condominium_name: condo?.name ?? "-",
+      stop_order: s.stop_order,
+      scheduled_time: s.scheduled_time,
+    });
+    stopsByRoute.set(s.route_id, list);
+  }
+
+  return {
+    ok: true,
+    data: (routes ?? []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      default_courier_name: r.default_courier_name,
+      stops: stopsByRoute.get(r.id) ?? [],
+    })),
+  };
+}
+
+export async function generateShipmentsFromRoute(params: {
+  route_id: string;
+  sent_on: string;
+  operation_type: "entrega" | "retirada";
+  description: string;
+  assigned_to: string | null;
+}): Promise<ServiceResult<{ created: number }>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!DISPATCH_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para gerar rotas." };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data: stops, error: sErr } = await supabase
+    .from("delivery_route_stops")
+    .select("condominium_id, scheduled_time")
+    .eq("route_id", params.route_id)
+    .is("deleted_at", null)
+    .eq("active", true)
+    .order("stop_order", { ascending: true });
+
+  if (sErr || !stops || stops.length === 0) {
+    return {
+      ok: false,
+      error: "Esta rota não possui condomínios cadastrados.",
+    };
+  }
+
+  // Evita duplicar paradas já geradas para a mesma rota e data
+  const { data: existing } = await supabase
+    .from("shipments")
+    .select("condominium_id")
+    .eq("route_id", params.route_id)
+    .eq("sent_on", params.sent_on)
+    .is("deleted_at", null);
+
+  const existingSet = new Set((existing ?? []).map((e) => e.condominium_id));
+  const toInsert = stops
+    .filter((s) => !existingSet.has(s.condominium_id))
+    .map((s) => ({
+      organization_id: session.organization.id,
+      created_by: session.userId,
+      route_id: params.route_id,
+      condominium_id: s.condominium_id,
+      operation_type: params.operation_type,
+      description: params.description.trim() || "Malote diário",
+      sent_on: params.sent_on,
+      scheduled_time: s.scheduled_time,
+      assigned_to: params.assigned_to || session.userId,
+      status: "em_rota" as const,
+    }));
+
+  if (toInsert.length === 0) {
+    return {
+      ok: true,
+      data: { created: 0 },
+    };
+  }
+
+  const { error: insErr } = await supabase.from("shipments").insert(toInsert);
+  if (insErr) {
+    logger.error("Erro ao gerar tarefas da rota", { error: insErr.message });
+    return { ok: false, error: "Não foi possível gerar as paradas da rota." };
+  }
+
+  return { ok: true, data: { created: toInsert.length } };
+}
 
 export async function listCouriers(): Promise<ServiceResult<CourierOption[]>> {
   const session = await getCurrentSessionContext();
@@ -126,14 +263,19 @@ export async function listShipments(): Promise<
   const session = await getCurrentSessionContext();
   if (!session) return { ok: false, error: "Sessão expirada." };
 
-  const [supabase, couriersRes] = await Promise.all([
+  const [supabase, couriersRes, routesRes] = await Promise.all([
     createSupabaseServerClient(),
     listCouriers(),
+    listDeliveryRoutes(),
   ]);
 
   const courierMap = new Map<string, string>();
   for (const c of couriersRes.data ?? []) {
     courierMap.set(c.id, c.full_name);
+  }
+  const routeMap = new Map<string, string>();
+  for (const rt of routesRes.data ?? []) {
+    routeMap.set(rt.id, rt.name);
   }
 
   const { data, error } = await supabase
@@ -161,6 +303,7 @@ export async function listShipments(): Promise<
         condominium_name: condo?.name ?? "-",
         condominium_address: condo?.address ?? "-",
         assigned_name: r.assigned_to ? (courierMap.get(r.assigned_to) ?? null) : null,
+        route_name: r.route_id ? (routeMap.get(r.route_id) ?? null) : null,
       };
     }),
   };

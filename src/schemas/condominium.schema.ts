@@ -30,22 +30,35 @@ export const condominiumInputSchema = z.object({
     .min(2, "O nome do condomínio deve ter pelo menos 2 caracteres.")
     .max(150, "O nome do condomínio deve ter no máximo 150 caracteres."),
   cnpj: z
-    .string({ required_error: "Informe o CNPJ." })
+    .string()
     .trim()
-    .transform((value) => normalizeCnpj(value))
-    .refine((digits) => isValidCnpj(digits), {
+    .nullable()
+    .optional()
+    .transform((value) => {
+      if (!value) return null;
+      const digits = normalizeCnpj(value);
+      return digits.length > 0 ? digits : null;
+    })
+    .refine((digits) => digits === null || isValidCnpj(digits), {
       message: "Informe um CNPJ válido com 14 dígitos.",
     }),
   manager_name: z
-    .string({ required_error: "Informe o nome do gestor." })
+    .string()
     .trim()
-    .min(2, "O nome do gestor deve ter pelo menos 2 caracteres.")
-    .max(120, "O nome do gestor deve ter no máximo 120 caracteres."),
+    .max(120, "O nome do gestor deve ter no máximo 120 caracteres.")
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
   manager_email: z
-    .string({ required_error: "Informe o e-mail do gestor." })
+    .string()
     .trim()
-    .email("Informe um e-mail válido para o gestor.")
-    .toLowerCase(),
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v.toLowerCase() : null))
+    .refine(
+      (v) => v === null || z.string().email().safeParse(v).success,
+      "Informe um e-mail válido para o gestor.",
+    ),
   address: z
     .string({ required_error: "Informe o endereço." })
     .trim()

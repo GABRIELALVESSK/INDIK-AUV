@@ -1,14 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   ArrowDownCircle,
   ArrowUpCircle,
   CheckCircle2,
   Clock,
   CloudOff,
+  Play,
   Plus,
   RefreshCw,
+  Route,
   Save,
   Trash2,
   Truck,
@@ -17,11 +20,13 @@ import {
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type {
   CourierOption,
+  DeliveryRouteWithStops,
   ShipmentWithCondo,
 } from "@/src/services/shipments.service";
 import {
   createShipmentAction,
   deleteShipmentAction,
+  generateDailyRouteAction,
 } from "@/app/(dashboard)/expedicao/actions";
 import { formatDateBR, formatDateTimeBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
@@ -42,6 +47,7 @@ export function ShipmentsManager({
   initialItems,
   condominiums,
   couriers,
+  routes,
   todayDate,
   canCreate,
   canDelete,
@@ -49,11 +55,14 @@ export function ShipmentsManager({
   initialItems: ShipmentWithCondo[];
   condominiums: CondominiumRow[];
   couriers: CourierOption[];
+  routes: DeliveryRouteWithStops[];
   todayDate: string;
   canCreate: boolean;
   canDelete: boolean;
 }) {
+  const router = useRouter();
   const [items, setItems] = useState(initialItems);
+  const [routeFilter, setRouteFilter] = useState<string>("todas");
   const [selectedCondoId, setSelectedCondoId] = useState("");
   const [scheduledTime, setScheduledTime] = useState("");
   const [operationType, setOperationType] = useState<"entrega" | "retirada">("entrega");
@@ -61,6 +70,16 @@ export function ShipmentsManager({
   const [offlineQueue, setOfflineQueue] = useState<OfflineDelivery[]>([]);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    setItems(initialItems);
+  }, [initialItems]);
+
+  const filteredItems = useMemo(() => {
+    if (routeFilter === "todas") return items;
+    if (routeFilter === "avulsas") return items.filter((i) => !i.route_id);
+    return items.filter((i) => i.route_id === routeFilter);
+  }, [items, routeFilter]);
 
   const syncOfflineQueue = useCallback(async () => {
     const raw = localStorage.getItem(OFFLINE_KEY);
@@ -139,6 +158,7 @@ export function ShipmentsManager({
           condominium_name: condo?.name ?? "-",
           condominium_address: condo?.address ?? "-",
           assigned_name: courier?.full_name ?? null,
+          route_name: null,
         },
         ...prev,
       ]);
@@ -253,6 +273,102 @@ export function ShipmentsManager({
             Sincronizar
           </Button>
         </div>
+      )}
+
+      {canCreate && routes.length > 0 && (
+        <Card className="border-l-4 border-l-[#ea4c00]">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Route className="h-4 w-4 text-[#ea4c00]" />
+              Gerar Rota do Dia (em 1 clique)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const fd = new FormData(e.currentTarget);
+                setFeedback(null);
+                startTransition(async () => {
+                  const res = await generateDailyRouteAction(fd);
+                  if (!res.ok || !res.data) {
+                    setFeedback({
+                      type: "error",
+                      text: res.error ?? "Erro ao gerar rota.",
+                    });
+                    return;
+                  }
+                  setFeedback({
+                    type: "ok",
+                    text:
+                      res.data.created > 0
+                        ? `${res.data.created} paradas geradas com horários fixos!`
+                        : "Todas as paradas desta rota já estavam geradas para esta data.",
+                  });
+                  router.refresh();
+                });
+              }}
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6"
+            >
+              <div className="space-y-1">
+                <Label htmlFor="rt-select">Rota</Label>
+                <select
+                  id="rt-select"
+                  name="route_id"
+                  required
+                  className="flex h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm"
+                >
+                  {routes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.stops.length} cond.)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rt-date">Data</Label>
+                <Input id="rt-date" name="sent_on" type="date" defaultValue={todayDate} required />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rt-courier">Entregador</Label>
+                <select
+                  id="rt-courier"
+                  name="assigned_to"
+                  className="flex h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">Padrão / Próprio</option>
+                  {couriers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rt-type">Tipo</Label>
+                <select
+                  id="rt-type"
+                  name="operation_type"
+                  defaultValue="entrega"
+                  className="flex h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="entrega">Entrega</option>
+                  <option value="retirada">Retirada</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rt-desc">Descrição</Label>
+                <Input id="rt-desc" name="description" defaultValue="Malote diário" required />
+              </div>
+              <div className="flex items-end">
+                <Button type="submit" className="w-full" disabled={isPending}>
+                  <Play className="h-4 w-4" />
+                  Gerar Rota
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
       )}
 
       {canCreate && (
@@ -424,15 +540,47 @@ export function ShipmentsManager({
         </div>
       )}
 
+      {routes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={routeFilter === "todas" ? "default" : "outline"}
+            onClick={() => setRouteFilter("todas")}
+          >
+            Todas ({items.length})
+          </Button>
+          {routes.map((r) => {
+            const count = items.filter((i) => i.route_id === r.id).length;
+            return (
+              <Button
+                key={r.id}
+                size="sm"
+                variant={routeFilter === r.id ? "default" : "outline"}
+                onClick={() => setRouteFilter(r.id)}
+              >
+                {r.name} ({count})
+              </Button>
+            );
+          })}
+          <Button
+            size="sm"
+            variant={routeFilter === "avulsas" ? "default" : "outline"}
+            onClick={() => setRouteFilter("avulsas")}
+          >
+            Avulsas ({items.filter((i) => !i.route_id).length})
+          </Button>
+        </div>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2">
-        {items.length === 0 ? (
+        {filteredItems.length === 0 ? (
           <Card className="sm:col-span-2">
             <CardContent className="py-8 text-center text-sm text-neutral-500">
-              Nenhuma tarefa de expedição registrada.
+              Nenhuma tarefa de expedição registrada para este filtro.
             </CardContent>
           </Card>
         ) : (
-          items.map((item) => (
+          filteredItems.map((item) => (
             <Card key={item.id} className="flex flex-col justify-between">
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-2">
