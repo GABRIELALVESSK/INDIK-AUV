@@ -1,4 +1,5 @@
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
 import type { Database } from "@/src/lib/database.types";
 import {
   condominiumInputSchema,
@@ -178,11 +179,12 @@ export async function softDeleteCondominium(
     };
   }
 
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase
+  const admin = createSupabaseAdminClient();
+  const { error } = await admin
     .from("condominiums")
     .update({ deleted_at: new Date().toISOString(), active: false })
     .eq("id", id)
+    .eq("organization_id", session.organization.id)
     .is("deleted_at", null);
 
   if (error) {

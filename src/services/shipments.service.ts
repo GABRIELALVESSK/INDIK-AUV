@@ -404,11 +404,12 @@ export async function softDeleteShipment(
     };
   }
 
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase
+  const admin = createSupabaseAdminClient();
+  const { error } = await admin
     .from("shipments")
     .update({ deleted_at: new Date().toISOString() })
     .eq("id", id)
+    .eq("organization_id", session.organization.id)
     .is("deleted_at", null);
 
   if (error) {
