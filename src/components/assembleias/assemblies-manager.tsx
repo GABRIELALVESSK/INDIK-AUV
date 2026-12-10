@@ -68,7 +68,7 @@ function parseAssemblyNotes(raw: string | null): {
 } {
   if (!raw) return { representative: "com", time: "", observation: "" };
 
-  let text = raw;
+  const text = raw;
   let representative: "com" | "sem" = "com";
   if (text.includes("[SEM_REP]") || text === "Sem representante") {
     representative = "sem";
