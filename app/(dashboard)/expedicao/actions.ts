@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import {
   createShipment,
+  deleteShipmentsByRouteDate,
   generateShipmentsFromRoute,
+  manualDeliverShipment,
   softDeleteShipment,
 } from "@/src/services/shipments.service";
 import type { ShipmentOperationType } from "@/src/lib/database.types";
@@ -29,11 +31,23 @@ export async function generateDailyRouteAction(formData: FormData) {
     route_id: String(formData.get("route_id") ?? ""),
     sent_on: String(formData.get("sent_on") ?? ""),
     operation_type: String(
-      formData.get("operation_type") ?? "entrega",
+      formData.get("operation_type") ?? "retirada",
     ) as ShipmentOperationType,
-    description: String(formData.get("description") ?? "Malote diário"),
+    description: String(formData.get("description") ?? "Retirar malote"),
     assigned_to: String(formData.get("assigned_to") ?? "") || null,
   });
+  if (res.ok) revalidatePath("/expedicao");
+  return res;
+}
+
+export async function deleteDailyRouteAction(routeId: string, sentOn: string) {
+  const res = await deleteShipmentsByRouteDate(routeId, sentOn);
+  if (res.ok) revalidatePath("/expedicao");
+  return res;
+}
+
+export async function manualDeliverShipmentAction(id: string, note?: string) {
+  const res = await manualDeliverShipment(id, note);
   if (res.ok) revalidatePath("/expedicao");
   return res;
 }

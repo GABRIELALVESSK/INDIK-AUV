@@ -198,3 +198,193 @@ export async function softDeleteCondominium(
 
   return { ok: true, data: null };
 }
+
+export async function setCondominiumActive(
+  id: string,
+  active: boolean,
+): Promise<ServiceResult<CondominiumRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  if (!MANAGER_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para alterar o status do condomínio.",
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("condominiums")
+    .update({ active })
+    .eq("id", id)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    logger.error("Erro ao alterar status do condomínio", {
+      organizationId: session.organization.id,
+      condominiumId: id,
+      error: error?.message,
+    });
+    return { ok: false, error: "Não foi possível alterar o status do condomínio." };
+  }
+
+  return { ok: true, data };
+}
+
+export interface CondominiumDossier {
+  triage: Array<{
+    id: string;
+    type: string;
+    received_on: string;
+    due_date: string;
+    amount: number;
+    status: string;
+    notes: string | null;
+    batch_status: string;
+  }>;
+  insurance: Array<{
+    id: string;
+    insurer: string;
+    policy_number: string;
+    received_on: string | null;
+    start_date: string;
+    end_date: string;
+    premium: number;
+    installments_count: number;
+    attachment_share_url: string | null;
+    notes: string | null;
+  }>;
+  quotas: Array<{
+    id: string;
+    reference_month: string;
+    received_qty: number;
+    due_date: string;
+    status: string;
+    notes: string | null;
+  }>;
+  balanceSheets: Array<{
+    id: string;
+    reference_month: string;
+    received_on: string | null;
+    sent_on: string | null;
+    status: string;
+    notes: string | null;
+  }>;
+  assemblies: Array<{
+    id: string;
+    type: string;
+    assembly_date: string;
+    notice_deadline: string;
+    status: string;
+    notes: string | null;
+  }>;
+}
+
+export async function getCondominiumDossier(
+  condominiumId: string,
+): Promise<ServiceResult<CondominiumDossier>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const [triageRes, insRes, quotaRes, bsRes, asRes] = await Promise.all([
+    supabase
+      .from("documents")
+      .select("id, type, received_on, due_date, amount, status, notes, triage_batches(status)")
+      .eq("condominium_id", condominiumId)
+      .is("deleted_at", null)
+      .order("received_on", { ascending: false })
+      .limit(50),
+    supabase
+      .from("insurance_policies")
+      .select("*")
+      .eq("condominium_id", condominiumId)
+      .is("deleted_at", null)
+      .order("end_date", { ascending: false }),
+    supabase
+      .from("quota_controls")
+      .select("id, reference_month, received_qty, due_date, status, notes")
+      .eq("condominium_id", condominiumId)
+      .is("deleted_at", null)
+      .order("reference_month", { ascending: false }),
+    supabase
+      .from("balance_sheets")
+      .select("id, reference_month, received_on, sent_on, status, notes")
+      .eq("condominium_id", condominiumId)
+      .is("deleted_at", null)
+      .order("reference_month", { ascending: false }),
+    supabase
+      .from("assemblies")
+      .select("id, type, assembly_date, notice_deadline, status, notes")
+      .eq("condominium_id", condominiumId)
+      .is("deleted_at", null)
+      .order("assembly_date", { ascending: false }),
+  ]);
+
+  if (
+    triageRes.error ||
+    insRes.error ||
+    quotaRes.error ||
+    bsRes.error ||
+    asRes.error
+  ) {
+    logger.error("Erro ao carregar ficha do condomínio", {
+      condominiumId,
+      triageErr: triageRes.error?.message,
+      insErr: insRes.error?.message,
+      quotaErr: quotaRes.error?.message,
+      bsErr: bsRes.error?.message,
+      asErr: asRes.error?.message,
+    });
+    return { ok: false, error: "Não foi possível carregar os dados do condomínio." };
+  }
+
+  return {
+    ok: true,
+    data: {
+      triage: (triageRes.data ?? []).map((d) => {
+        const batch = d.triage_batches as unknown as { status: string } | null;
+        return {
+          id: d.id,
+          type: d.type,
+          received_on: d.received_on,
+          due_date: d.due_date,
+          amount: Number(d.amount),
+          status: d.status,
+          notes: d.notes,
+          batch_status: batch?.status ?? "aberto",
+        };
+      }),
+      insurance: (insRes.data ?? []).map((p) => {
+        const match = p.notes?.match(/\[RECEBIDA:(\d{4}-\d{2}-\d{2})\]/);
+        const receivedOn =
+          (p as { received_on?: string | null }).received_on ??
+          match?.[1] ??
+          null;
+        return {
+          id: p.id,
+          insurer: p.insurer,
+          policy_number: p.policy_number,
+          received_on: receivedOn,
+          start_date: p.start_date,
+          end_date: p.end_date,
+          premium: Number(p.premium),
+          installments_count: p.installments_count,
+          attachment_share_url: p.attachment_share_url,
+          notes: p.notes,
+        };
+      }),
+      quotas: quotaRes.data ?? [],
+      balanceSheets: bsRes.data ?? [],
+      assemblies: asRes.data ?? [],
+    },
+  };
+}

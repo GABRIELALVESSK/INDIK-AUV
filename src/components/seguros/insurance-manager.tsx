@@ -1,14 +1,26 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ExternalLink, Plus, Upload } from "lucide-react";
+import {
+  ChevronUp,
+  ExternalLink,
+  History,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { InsurancePolicyWithCondo } from "@/src/services/insurance.service";
-import { createPolicyAction } from "@/app/(dashboard)/seguros/actions";
+import {
+  createPolicyAction,
+  deletePolicyAction,
+  updatePolicyAction,
+} from "@/app/(dashboard)/seguros/actions";
 import { formatCurrencyBRL, formatDateBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 
@@ -17,13 +29,195 @@ interface InsuranceManagerProps {
   condominiums: CondominiumRow[];
 }
 
+type PolicyStatusKey = "vigente" | "alerta" | "vencido";
+type StatusFilter = "todos" | PolicyStatusKey;
+
+function getTodayIsoSaoPaulo(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function subtractOneMonth(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 2, 1));
+  const lastDay = new Date(
+    Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  dt.setUTCDate(Math.min(d, lastDay));
+  return dt.toISOString().slice(0, 10);
+}
+
+function addMonthsIso(isoDate: string, months: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(
+    Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  dt.setUTCDate(Math.min(d, lastDay));
+  return dt.toISOString().slice(0, 10);
+}
+
+function suggestInstallmentsFromRange(startDate: string, endDate: string): number | null {
+  if (!startDate || !endDate || endDate <= startDate) return null;
+  const [sy, sm] = startDate.split("-").map(Number);
+  const [ey, em] = endDate.split("-").map(Number);
+  if (!sy || !sm || !ey || !em) return null;
+  const diffMonths = (ey - sy) * 12 + (em - sm);
+  return Math.max(1, Math.min(36, diffMonths || 1));
+}
+
+function getPolicyStatus(endDate: string, todayIso: string): {
+  key: PolicyStatusKey;
+  label: string;
+  variant: "success" | "warning" | "danger";
+} {
+  if (todayIso > endDate) {
+    return { key: "vencido", label: "Vencido", variant: "danger" };
+  }
+
+  const alertStartDate = subtractOneMonth(endDate);
+  if (todayIso >= alertStartDate) {
+    const endMs = Date.parse(`${endDate}T12:00:00Z`);
+    const todayMs = Date.parse(`${todayIso}T12:00:00Z`);
+    const daysLeft = Math.max(0, Math.round((endMs - todayMs) / 86400000));
+    return {
+      key: "alerta",
+      label: daysLeft === 0 ? "Alerta · Vence hoje" : `Alerta · ${daysLeft}d`,
+      variant: "warning",
+    };
+  }
+
+  return { key: "vigente", label: "Vigente", variant: "success" };
+}
+
 export function InsuranceManager({
   initialPolicies,
   condominiums,
 }: InsuranceManagerProps) {
   const [policies, setPolicies] = useState(initialPolicies);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
+  const [historyCondo, setHistoryCondo] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [editingPolicy, setEditingPolicy] =
+    useState<InsurancePolicyWithCondo | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  const todayIso = getTodayIsoSaoPaulo();
+
+  // Estado controlado do formulário de cadastro (para sugestões automáticas de data/parcelas)
+  const [createCondoId, setCreateCondoId] = useState("");
+  const [createReceivedOn, setCreateReceivedOn] = useState(todayIso);
+  const [createStartDate, setCreateStartDate] = useState(todayIso);
+  const [createEndDate, setCreateEndDate] = useState(addMonthsIso(todayIso, 12));
+  const [createPremium, setCreatePremium] = useState("");
+  const [createInstallments, setCreateInstallments] = useState("12");
+  const [createInstManual, setCreateInstManual] = useState(false);
+
+  // Estado controlado do modal de edição
+  const [editReceivedOn, setEditReceivedOn] = useState("");
+  const [editStartDate, setEditStartDate] = useState("");
+  const [editEndDate, setEditEndDate] = useState("");
+  const [editPremium, setEditPremium] = useState("");
+  const [editInstallments, setEditInstallments] = useState("1");
+  const [editInstManual, setEditInstManual] = useState(false);
+
+  function openEditModal(policy: InsurancePolicyWithCondo) {
+    setEditingPolicy(policy);
+    setEditReceivedOn(policy.received_on ?? "");
+    setEditStartDate(policy.start_date);
+    setEditEndDate(policy.end_date);
+    setEditPremium(String(policy.premium));
+    setEditInstallments(String(policy.installments_count));
+    setEditInstManual(false);
+  }
+
+  function applyCreateDates(nextStart: string, nextEnd: string) {
+    setCreateStartDate(nextStart);
+    setCreateEndDate(nextEnd);
+    const suggested = suggestInstallmentsFromRange(nextStart, nextEnd);
+    if (suggested !== null && !createInstManual) {
+      setCreateInstallments(String(suggested));
+    }
+  }
+
+  function applyEditDates(nextStart: string, nextEnd: string) {
+    setEditStartDate(nextStart);
+    setEditEndDate(nextEnd);
+    const suggested = suggestInstallmentsFromRange(nextStart, nextEnd);
+    if (suggested !== null && !editInstManual) {
+      setEditInstallments(String(suggested));
+    }
+  }
+
+  const createSuggestedInst = suggestInstallmentsFromRange(
+    createStartDate,
+    createEndDate,
+  );
+  const createPremiumNum = Number(createPremium.replace(",", ".")) || 0;
+  const createInstNum = Math.max(1, Number(createInstallments) || 1);
+  const createInstallmentValue =
+    createPremiumNum > 0 ? createPremiumNum / createInstNum : 0;
+
+  const editSuggestedInst = suggestInstallmentsFromRange(
+    editStartDate,
+    editEndDate,
+  );
+  const editPremiumNum = Number(editPremium.replace(",", ".")) || 0;
+  const editInstNum = Math.max(1, Number(editInstallments) || 1);
+  const editInstallmentValue =
+    editPremiumNum > 0 ? editPremiumNum / editInstNum : 0;
+  const policiesWithStatus = policies.map((p) => ({
+    ...p,
+    computedStatus: getPolicyStatus(p.end_date, todayIso),
+  }));
+
+  const statusCounts = {
+    todos: policiesWithStatus.length,
+    vigente: policiesWithStatus.filter((p) => p.computedStatus.key === "vigente").length,
+    alerta: policiesWithStatus.filter((p) => p.computedStatus.key === "alerta").length,
+    vencido: policiesWithStatus.filter((p) => p.computedStatus.key === "vencido").length,
+  };
+
+  const filteredPolicies =
+    statusFilter === "todos"
+      ? policiesWithStatus
+      : policiesWithStatus.filter((p) => p.computedStatus.key === statusFilter);
+
+  const policyCountByCondo = policiesWithStatus.reduce<Record<string, number>>(
+    (acc, p) => {
+      acc[p.condominium_id] = (acc[p.condominium_id] ?? 0) + 1;
+      return acc;
+    },
+    {},
+  );
+
+  const condoHistoryPolicies = historyCondo
+    ? policiesWithStatus
+        .filter((p) => p.condominium_id === historyCondo.id)
+        .sort((a, b) => b.end_date.localeCompare(a.end_date))
+    : [];
+
+  function handleRenewForCondo(condoId: string, suggestedStart?: string) {
+    const start = suggestedStart || todayIso;
+    const end = addMonthsIso(start, 12);
+    setCreateCondoId(condoId);
+    setCreateReceivedOn(todayIso);
+    setCreateStartDate(start);
+    setCreateEndDate(end);
+    setCreateInstallments("12");
+    setCreateInstManual(false);
+    setHistoryCondo(null);
+    setShowCreateForm(true);
+  }
 
   function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,7 +243,73 @@ export function InsuranceManager({
         ].sort((a, b) => a.effective_due_date.localeCompare(b.effective_due_date)),
       );
       form.reset();
+      setCreateCondoId("");
+      setCreateReceivedOn(todayIso);
+      setCreateStartDate(todayIso);
+      setCreateEndDate(addMonthsIso(todayIso, 12));
+      setCreatePremium("");
+      setCreateInstallments("12");
+      setCreateInstManual(false);
+      setShowCreateForm(false);
       setFeedback({ type: "ok", text: "Apólice cadastrada com sucesso." });
+    });
+  }
+
+  function handleUpdate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingPolicy) return;
+
+    const formData = new FormData(event.currentTarget);
+    setFeedback(null);
+
+    startTransition(async () => {
+      const res = await updatePolicyAction(editingPolicy.id, formData);
+      if (!res.ok || !res.data) {
+        setFeedback({
+          type: "error",
+          text: res.error ?? "Erro ao atualizar apólice.",
+        });
+        return;
+      }
+
+      const condo = condominiums.find((c) => c.id === res.data!.condominium_id);
+      setPolicies((prev) =>
+        prev
+          .map((p) =>
+            p.id === editingPolicy.id
+              ? {
+                  ...res.data!,
+                  premium: Number(res.data!.premium),
+                  condominium_name: condo?.name ?? editingPolicy.condominium_name,
+                }
+              : p,
+          )
+          .sort((a, b) =>
+            a.effective_due_date.localeCompare(b.effective_due_date),
+          ),
+      );
+      setEditingPolicy(null);
+      setFeedback({ type: "ok", text: "Apólice atualizada com sucesso." });
+    });
+  }
+
+  function handleDelete(policyId: string) {
+    if (!window.confirm("Deseja excluir esta apólice de seguro?")) {
+      return;
+    }
+
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await deletePolicyAction(policyId);
+      if (!res.ok) {
+        setFeedback({
+          type: "error",
+          text: res.error ?? "Não foi possível excluir a apólice.",
+        });
+        return;
+      }
+      setPolicies((prev) => prev.filter((p) => p.id !== policyId));
+      setFeedback({ type: "ok", text: "Apólice excluída com sucesso." });
     });
   }
 
@@ -94,179 +354,1041 @@ export function InsuranceManager({
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Nova Apólice de Seguro</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form
-            onSubmit={handleCreate}
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          >
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="ins-condo">Condomínio</Label>
-              <select
-                id="ins-condo"
-                name="condominium_id"
-                required
-                className="flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+    <div className="space-y-4">
+      <div className="flex flex-col gap-2.5 border-b border-slate-200 pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
+          {(
+            [
+              { key: "todos", label: "Todos" },
+              { key: "vigente", label: "Vigente" },
+              { key: "alerta", label: "Alerta" },
+              { key: "vencido", label: "Vencido" },
+            ] as const
+          ).map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors sm:py-1.5 ${
+                  active
+                    ? "bg-orange-500 text-white shadow-sm"
+                    : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                }`}
               >
-                <option value="">Selecione...</option>
-                {condominiums
-                  .filter((c) => c.active)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
-            </div>
+                {tab.label}
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] ${
+                    active
+                      ? "bg-orange-600 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  {statusCounts[tab.key]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-insurer">Seguradora</Label>
-              <Input id="ins-insurer" name="insurer" placeholder="Porto Seguro" required />
-            </div>
+        <Button
+          type="button"
+          size="sm"
+          variant={showCreateForm ? "outline" : "default"}
+          onClick={() => setShowCreateForm((prev) => !prev)}
+        >
+          {showCreateForm ? (
+            <>
+              <ChevronUp className="h-4 w-4" />
+              Ocultar Cadastro
+            </>
+          ) : (
+            <>
+              <Plus className="h-4 w-4" />
+              Nova Apólice
+            </>
+          )}
+        </Button>
+      </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-number">Nº Apólice</Label>
-              <Input id="ins-number" name="policy_number" required />
-            </div>
+      {showCreateForm && (
+        <form
+          onSubmit={handleCreate}
+          className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+        >
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <Label
+              htmlFor="ins-condo"
+              className="mb-1 block text-[11px] font-medium text-slate-500"
+            >
+              Condomínio
+            </Label>
+            <select
+              id="ins-condo"
+              name="condominium_id"
+              value={createCondoId}
+              onChange={(e) => setCreateCondoId(e.target.value)}
+              required
+              className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+            >
+              <option value="">Selecione...</option>
+              {condominiums
+                .filter((c) => c.active)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+            </select>
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-start">Início Vigência</Label>
-              <Input id="ins-start" name="start_date" type="date" required />
-            </div>
+          <div className="lg:col-span-4">
+            <Label
+              htmlFor="ins-insurer"
+              className="mb-1 block text-[11px] font-medium text-slate-500"
+            >
+              Seguradora
+            </Label>
+            <Input
+              id="ins-insurer"
+              name="insurer"
+              placeholder="Ex.: Porto Seguro"
+              className="h-9"
+              required
+            />
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-end">Fim Vigência</Label>
-              <Input id="ins-end" name="end_date" type="date" required />
-            </div>
+          <div className="lg:col-span-3">
+            <Label
+              htmlFor="ins-number"
+              className="mb-1 block text-[11px] font-medium text-slate-500"
+            >
+              Nº Apólice
+            </Label>
+            <Input id="ins-number" name="policy_number" className="h-9" required />
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-premium">Prêmio (R$)</Label>
-              <Input id="ins-premium" name="premium" type="number" step="0.01" min="0" required />
+          <div className="lg:col-span-2">
+            <div className="mb-1 flex items-center justify-between">
+              <Label
+                htmlFor="ins-received"
+                className="text-[11px] font-medium text-slate-500"
+              >
+                Recebimento
+              </Label>
+              <button
+                type="button"
+                onClick={() => setCreateReceivedOn(todayIso)}
+                className="text-[10px] font-semibold text-orange-600 hover:underline"
+              >
+                Hoje
+              </button>
             </div>
+            <Input
+              id="ins-received"
+              name="received_on"
+              type="date"
+              value={createReceivedOn}
+              onChange={(e) => setCreateReceivedOn(e.target.value)}
+              className="h-9"
+            />
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="ins-inst">Parcelas</Label>
-              <Input id="ins-inst" name="installments_count" type="number" min="1" defaultValue="1" required />
+          <div className="lg:col-span-2">
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <Label
+                htmlFor="ins-start"
+                className="whitespace-nowrap text-[11px] font-medium text-slate-500"
+              >
+                Início Vigência
+              </Label>
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-orange-600">
+                <button
+                  type="button"
+                  onClick={() => applyCreateDates(todayIso, createEndDate)}
+                  className="hover:underline"
+                >
+                  Hoje
+                </button>
+                {createReceivedOn && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyCreateDates(createReceivedOn, createEndDate)
+                    }
+                    className="hover:underline"
+                    title="Copiar data de recebimento"
+                  >
+                    =Rec
+                  </button>
+                )}
+              </div>
             </div>
+            <Input
+              id="ins-start"
+              name="start_date"
+              type="date"
+              value={createStartDate}
+              onChange={(e) => applyCreateDates(e.target.value, createEndDate)}
+              className="h-9"
+              required
+            />
+          </div>
 
-            <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
-              <Button type="submit" disabled={isPending}>
-                <Plus className="h-4 w-4" />
-                {isPending ? "Salvando..." : "Cadastrar Apólice"}
-              </Button>
+          <div className="lg:col-span-3">
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <Label
+                htmlFor="ins-end"
+                className="whitespace-nowrap text-[11px] font-medium text-slate-500"
+              >
+                Fim Vigência
+              </Label>
+              <div className="flex items-center gap-1 text-[10px] font-semibold text-orange-600">
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCreateDates(
+                      createStartDate,
+                      addMonthsIso(createStartDate || todayIso, 6),
+                    )
+                  }
+                  className="rounded bg-orange-50 px-1 hover:bg-orange-100"
+                >
+                  +6m
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCreateDates(
+                      createStartDate,
+                      addMonthsIso(createStartDate || todayIso, 12),
+                    )
+                  }
+                  className="rounded bg-orange-50 px-1 hover:bg-orange-100"
+                >
+                  +1a
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCreateDates(
+                      createStartDate,
+                      addMonthsIso(createStartDate || todayIso, 24),
+                    )
+                  }
+                  className="rounded bg-orange-50 px-1 hover:bg-orange-100"
+                >
+                  +2a
+                </button>
+              </div>
             </div>
-          </form>
-        </CardContent>
-      </Card>
+            <Input
+              id="ins-end"
+              name="end_date"
+              type="date"
+              value={createEndDate}
+              onChange={(e) => applyCreateDates(createStartDate, e.target.value)}
+              className="h-9"
+              required
+            />
+          </div>
+
+          <div className="lg:col-span-2">
+            <Label
+              htmlFor="ins-premium"
+              className="mb-1 block text-[11px] font-medium text-slate-500"
+            >
+              Valor (R$)
+            </Label>
+            <Input
+              id="ins-premium"
+              name="premium"
+              type="number"
+              step="0.01"
+              min="0"
+              placeholder="0,00"
+              value={createPremium}
+              onChange={(e) => setCreatePremium(e.target.value)}
+              className="h-9"
+              required
+            />
+          </div>
+
+          <div className="lg:col-span-1">
+            <div className="mb-1 flex items-center justify-between">
+              <Label
+                htmlFor="ins-inst"
+                className="text-[11px] font-medium text-slate-500"
+              >
+                Parc.
+              </Label>
+              {createSuggestedInst !== null &&
+                String(createSuggestedInst) !== createInstallments && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateInstallments(String(createSuggestedInst));
+                      setCreateInstManual(false);
+                    }}
+                    className="text-[10px] font-semibold text-orange-600 hover:underline"
+                    title={`Usar sugestão: ${createSuggestedInst}x`}
+                  >
+                    {createSuggestedInst}x
+                  </button>
+                )}
+            </div>
+            <Input
+              id="ins-inst"
+              name="installments_count"
+              type="number"
+              min="1"
+              max="36"
+              value={createInstallments}
+              onChange={(e) => {
+                setCreateInstallments(e.target.value);
+                setCreateInstManual(true);
+              }}
+              className="h-9 px-2"
+              required
+            />
+          </div>
+
+          <div className="flex items-end lg:col-span-2">
+            <Button
+              type="submit"
+              size="sm"
+              className="h-9 w-full"
+              disabled={isPending}
+            >
+              <Plus className="h-4 w-4" />
+              {isPending ? "Salvando..." : "Cadastrar"}
+            </Button>
+          </div>
+        </div>
+
+        {(createSuggestedInst !== null || createInstallmentValue > 0) && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+            {createSuggestedInst !== null && (
+              <span>
+                Vigência:{" "}
+                <strong className="text-slate-700">
+                  {createSuggestedInst}{" "}
+                  {createSuggestedInst === 1 ? "mês" : "meses"}
+                </strong>
+              </span>
+            )}
+            {createInstallmentValue > 0 && (
+              <span>
+                Parcela estimada:{" "}
+                <strong className="font-mono text-orange-600">
+                  {createInstNum}x de {formatCurrencyBRL(createInstallmentValue)}
+                </strong>
+              </span>
+            )}
+          </div>
+        )}
+      </form>
+      )}
 
       {feedback && (
         <div
           role={feedback.type === "error" ? "alert" : "status"}
           className={
             feedback.type === "error"
-              ? "rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-              : "rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+              ? "flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700"
+              : "flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-800"
           }
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)}>
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium uppercase text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Condomínio</th>
-                  <th className="px-4 py-3">Seguradora / Apólice</th>
-                  <th className="px-4 py-3">Vencimento Efetivo</th>
-                  <th className="px-4 py-3 text-right">Prêmio</th>
-                  <th className="px-4 py-3">Anexo (Nextcloud)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {policies.length === 0 ? (
+      {/* Lista Mobile em Cards (sem scroll horizontal) */}
+      <div className="space-y-2.5 md:hidden">
+        {filteredPolicies.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+            Nenhuma apólice encontrada para este filtro.
+          </div>
+        ) : (
+          filteredPolicies.map((p) => {
+            const totalForCondo = policyCountByCondo[p.condominium_id] ?? 1;
+            return (
+              <div
+                key={p.id}
+                className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHistoryCondo({
+                          id: p.condominium_id,
+                          name: p.condominium_name,
+                        })
+                      }
+                      className="text-left font-semibold text-slate-900 hover:text-orange-600 hover:underline"
+                    >
+                      {p.condominium_name}
+                    </button>
+                    <div className="text-xs text-slate-500">
+                      {p.insurer} · Nº {p.policy_number} · {p.installments_count}x
+                    </div>
+                    {totalForCondo > 1 && (
+                      <div className="text-[11px] text-slate-400">
+                        {totalForCondo} apólices no histórico
+                      </div>
+                    )}
+                  </div>
+                  <Badge variant={p.computedStatus.variant}>
+                    {p.computedStatus.label}
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                  <div>
+                    <span className="text-slate-400">Recebimento: </span>
+                    <span className="font-medium text-slate-700">
+                      {p.received_on
+                        ? formatDateBR(`${p.received_on}T12:00:00Z`)
+                        : "—"}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-slate-400">Valor: </span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {formatCurrencyBRL(p.premium)}
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-slate-400">Vigência: </span>
+                    <span className="font-medium text-slate-800">
+                      {formatDateBR(`${p.start_date}T12:00:00Z`)} →{" "}
+                      {formatDateBR(`${p.end_date}T12:00:00Z`)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                  <div className="flex items-center gap-2">
+                    <Badge
+                      variant={
+                        p.attachment_status === "ok"
+                          ? "success"
+                          : p.attachment_status === "pendente_anexo"
+                            ? "danger"
+                            : "muted"
+                      }
+                    >
+                      {p.attachment_status === "ok"
+                        ? "Anexado"
+                        : p.attachment_status === "pendente_anexo"
+                          ? "Pendente"
+                          : "Sem anexo"}
+                    </Badge>
+                    {p.attachment_share_url && (
+                      <a
+                        href={p.attachment_share_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 underline"
+                      >
+                        Abrir <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                      <Upload className="h-3 w-3" />
+                      PDF
+                      <input
+                        type="file"
+                        accept="application/pdf,image/png,image/jpeg"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void handleFileUpload(p.id, file);
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHistoryCondo({
+                          id: p.condominium_id,
+                          name: p.condominium_name,
+                        })
+                      }
+                      title="Histórico"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <History className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(p)}
+                      disabled={isPending}
+                      title="Editar"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-orange-50 hover:text-orange-600"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(p.id)}
+                      disabled={isPending}
+                      title="Excluir"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-2.5">Condomínio</th>
+                <th className="px-4 py-2.5">Seguradora / Apólice</th>
+                <th className="px-4 py-2.5">Recebimento</th>
+                <th className="px-4 py-2.5">Início Vig.</th>
+                <th className="px-4 py-2.5">Fim Vig.</th>
+                <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5 text-right">Valor</th>
+                <th className="px-4 py-2.5">Anexo</th>
+                <th className="px-4 py-2.5 text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+                {filteredPolicies.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                      Nenhuma apólice cadastrada.
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
+                      Nenhuma apólice encontrada para este filtro.
                     </td>
                   </tr>
                 ) : (
-                  policies.map((p) => (
-                    <tr key={p.id}>
-                      <td className="px-4 py-3 font-medium text-slate-900">
-                        {p.condominium_name}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="text-slate-900">{p.insurer}</div>
-                        <div className="text-xs text-slate-500">
-                          Nº {p.policy_number} · {p.installments_count}x
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-slate-900">
-                        {formatDateBR(`${p.effective_due_date}T12:00:00Z`)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono">
-                        {formatCurrencyBRL(p.premium)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            variant={
-                              p.attachment_status === "ok"
-                                ? "success"
-                                : p.attachment_status === "pendente_anexo"
-                                  ? "danger"
-                                  : "muted"
+                  filteredPolicies.map((p) => {
+                    const totalForCondo = policyCountByCondo[p.condominium_id] ?? 1;
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-2.5 font-medium text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHistoryCondo({
+                                id: p.condominium_id,
+                                name: p.condominium_name,
+                              })
                             }
+                            className="text-left hover:text-orange-600 hover:underline"
+                            title="Ver histórico de apólices deste condomínio"
                           >
-                            {p.attachment_status === "ok"
-                              ? "Anexado"
-                              : p.attachment_status === "pendente_anexo"
-                                ? "Pendente"
-                                : "Sem anexo"}
-                          </Badge>
-
-                          {p.attachment_share_url && (
-                            <a
-                              href={p.attachment_share_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 underline"
-                            >
-                              Abrir PDF
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
+                            {p.condominium_name}
+                          </button>
+                          {totalForCondo > 1 && (
+                            <div className="text-[11px] font-normal text-slate-400">
+                              {totalForCondo} apólices no histórico
+                            </div>
                           )}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="text-slate-900">{p.insurer}</div>
+                          <div className="text-xs text-slate-500">
+                            Nº {p.policy_number} · {p.installments_count}x
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-700">
+                          {p.received_on
+                            ? formatDateBR(`${p.received_on}T12:00:00Z`)
+                            : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-700">
+                          {formatDateBR(`${p.start_date}T12:00:00Z`)}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-900">
+                          {formatDateBR(`${p.end_date}T12:00:00Z`)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge variant={p.computedStatus.variant}>
+                            {p.computedStatus.label}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono">
+                          {formatCurrencyBRL(p.premium)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <Badge
+                              variant={
+                                p.attachment_status === "ok"
+                                  ? "success"
+                                  : p.attachment_status === "pendente_anexo"
+                                    ? "danger"
+                                    : "muted"
+                              }
+                            >
+                              {p.attachment_status === "ok"
+                                ? "Anexado"
+                                : p.attachment_status === "pendente_anexo"
+                                  ? "Pendente"
+                                  : "Sem anexo"}
+                            </Badge>
 
-                          <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
-                            <Upload className="h-3 w-3" />
-                            PDF
-                            <input
-                              type="file"
-                              accept="application/pdf,image/png,image/jpeg"
-                              className="hidden"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) void handleFileUpload(p.id, file);
-                              }}
-                            />
-                          </label>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            {p.attachment_share_url && (
+                              <a
+                                href={p.attachment_share_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 underline"
+                              >
+                                Abrir PDF
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+
+                            <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                              <Upload className="h-3 w-3" />
+                              PDF
+                              <input
+                                type="file"
+                                accept="application/pdf,image/png,image/jpeg"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) void handleFileUpload(p.id, file);
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setHistoryCondo({
+                                  id: p.condominium_id,
+                                  name: p.condominium_name,
+                                })
+                              }
+                              title="Histórico de apólices do condomínio"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                            >
+                              <History className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(p)}
+                              disabled={isPending}
+                              title="Editar apólice"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-orange-50 hover:text-orange-600"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(p.id)}
+                              disabled={isPending}
+                              title="Excluir apólice"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+
+      {historyCondo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <History className="h-4 w-4 text-orange-500" />
+                  Histórico de Apólices — {historyCondo.name}
+                </div>
+                <p className="text-xs text-slate-500">
+                  {condoHistoryPolicies.length} apólice(s) registrada(s) para
+                  este condomínio.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() =>
+                    handleRenewForCondo(
+                      historyCondo.id,
+                      condoHistoryPolicies[0]?.end_date,
+                    )
+                  }
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Renovar / Nova Apólice
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setHistoryCondo(null)}
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto p-5">
+              <div className="overflow-hidden rounded-lg border border-slate-200">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+                    <tr>
+                      <th className="px-3.5 py-2">Seguradora / Apólice</th>
+                      <th className="px-3.5 py-2">Recebimento</th>
+                      <th className="px-3.5 py-2">Vigência</th>
+                      <th className="px-3.5 py-2">Status</th>
+                      <th className="px-3.5 py-2 text-right">Valor</th>
+                      <th className="px-3.5 py-2 text-right">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {condoHistoryPolicies.map((hp) => (
+                      <tr key={hp.id} className="hover:bg-slate-50/70">
+                        <td className="px-3.5 py-2.5">
+                          <div className="font-medium text-slate-900">
+                            {hp.insurer}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            Nº {hp.policy_number} · {hp.installments_count}x
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-700">
+                          {hp.received_on
+                            ? formatDateBR(`${hp.received_on}T12:00:00Z`)
+                            : "—"}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-700">
+                          {formatDateBR(`${hp.start_date}T12:00:00Z`)} →{" "}
+                          {formatDateBR(`${hp.end_date}T12:00:00Z`)}
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <Badge variant={hp.computedStatus.variant}>
+                            {hp.computedStatus.label}
+                          </Badge>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-mono font-medium text-slate-900">
+                          {formatCurrencyBRL(hp.premium)}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            {hp.attachment_share_url && (
+                              <a
+                                href={hp.attachment_share_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Abrir PDF"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHistoryCondo(null);
+                                openEditModal(hp);
+                              }}
+                              title="Editar"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-orange-50 hover:text-orange-600"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingPolicy && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Pencil className="h-4 w-4 text-orange-500" />
+                Editar Apólice de Seguro
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPolicy(null)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdate} className="space-y-3 p-5">
+              <div className="space-y-1">
+                <Label htmlFor="edit-ins-condo" className="text-xs">
+                  Condomínio
+                </Label>
+                <select
+                  id="edit-ins-condo"
+                  name="condominium_id"
+                  defaultValue={editingPolicy.condominium_id}
+                  required
+                  className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                >
+                  {condominiums.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ins-insurer" className="text-xs">
+                    Seguradora
+                  </Label>
+                  <Input
+                    id="edit-ins-insurer"
+                    name="insurer"
+                    defaultValue={editingPolicy.insurer}
+                    className="h-9"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ins-number" className="text-xs">
+                    Nº Apólice
+                  </Label>
+                  <Input
+                    id="edit-ins-number"
+                    name="policy_number"
+                    defaultValue={editingPolicy.policy_number}
+                    className="h-9"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="edit-ins-received" className="text-xs">
+                      Recebimento
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={() => setEditReceivedOn(todayIso)}
+                      className="text-[11px] font-medium text-orange-600 hover:underline"
+                    >
+                      Hoje
+                    </button>
+                  </div>
+                  <Input
+                    id="edit-ins-received"
+                    name="received_on"
+                    type="date"
+                    value={editReceivedOn}
+                    onChange={(e) => setEditReceivedOn(e.target.value)}
+                    className="h-9"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="edit-ins-start" className="text-xs">
+                      Início Vigência
+                    </Label>
+                    {editReceivedOn && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyEditDates(editReceivedOn, editEndDate)
+                        }
+                        className="text-[11px] font-medium text-orange-600 hover:underline"
+                      >
+                        = Receb.
+                      </button>
+                    )}
+                  </div>
+                  <Input
+                    id="edit-ins-start"
+                    name="start_date"
+                    type="date"
+                    value={editStartDate}
+                    onChange={(e) => applyEditDates(e.target.value, editEndDate)}
+                    className="h-9"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <Label htmlFor="edit-ins-end" className="text-xs">
+                      Fim Vigência
+                    </Label>
+                    <div className="flex items-center gap-1 text-[10px] font-medium text-orange-600">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyEditDates(
+                            editStartDate,
+                            addMonthsIso(editStartDate || todayIso, 6),
+                          )
+                        }
+                        className="rounded bg-orange-50 px-1 py-0.5 hover:bg-orange-100"
+                      >
+                        +6m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyEditDates(
+                            editStartDate,
+                            addMonthsIso(editStartDate || todayIso, 12),
+                          )
+                        }
+                        className="rounded bg-orange-50 px-1 py-0.5 hover:bg-orange-100"
+                      >
+                        +1a
+                      </button>
+                    </div>
+                  </div>
+                  <Input
+                    id="edit-ins-end"
+                    name="end_date"
+                    type="date"
+                    value={editEndDate}
+                    onChange={(e) => applyEditDates(editStartDate, e.target.value)}
+                    className="h-9"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ins-premium" className="text-xs">
+                    Valor (R$)
+                  </Label>
+                  <Input
+                    id="edit-ins-premium"
+                    name="premium"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editPremium}
+                    onChange={(e) => setEditPremium(e.target.value)}
+                    className="h-9"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="edit-ins-inst" className="text-xs">
+                      Parcelas
+                    </Label>
+                    {editSuggestedInst !== null &&
+                      String(editSuggestedInst) !== editInstallments && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditInstallments(String(editSuggestedInst));
+                            setEditInstManual(false);
+                          }}
+                          className="text-[11px] font-medium text-orange-600 hover:underline"
+                        >
+                          Sugestão: {editSuggestedInst}x
+                        </button>
+                      )}
+                  </div>
+                  <Input
+                    id="edit-ins-inst"
+                    name="installments_count"
+                    type="number"
+                    min="1"
+                    max="36"
+                    value={editInstallments}
+                    onChange={(e) => {
+                      setEditInstallments(e.target.value);
+                      setEditInstManual(true);
+                    }}
+                    className="h-9"
+                    required
+                  />
+                </div>
+              </div>
+
+              {(editSuggestedInst !== null || editInstallmentValue > 0) && (
+                <div className="rounded-lg border border-orange-100 bg-orange-50/70 px-3 py-2 text-xs text-slate-700">
+                  {editSuggestedInst !== null && (
+                    <span>
+                      Vigência de{" "}
+                      <strong>
+                        {editSuggestedInst}{" "}
+                        {editSuggestedInst === 1 ? "mês" : "meses"}
+                      </strong>
+                    </span>
+                  )}
+                  {editSuggestedInst !== null && editInstallmentValue > 0 && " · "}
+                  {editInstallmentValue > 0 && (
+                    <span>
+                      Valor sugerido por parcela:{" "}
+                      <strong className="font-mono text-orange-700">
+                        {editInstNum}x de {formatCurrencyBRL(editInstallmentValue)}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEditingPolicy(null)}
+                  disabled={isPending}
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" size="sm" disabled={isPending}>
+                  {isPending ? "Salvando..." : "Salvar Alterações"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

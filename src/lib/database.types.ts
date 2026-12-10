@@ -221,6 +221,7 @@ export type Database = {
           deleted_at?: string | null;
         },
         {
+          condominium_id?: string;
           type?: DocumentType;
           reference_month?: string | null;
           due_date?: string;
@@ -342,6 +343,7 @@ export type Database = {
           policy_number: string;
           start_date: string;
           end_date: string;
+          received_on: string | null;
           effective_due_date: string;
           premium: number;
           installments_count: number;
@@ -362,6 +364,7 @@ export type Database = {
           policy_number: string;
           start_date: string;
           end_date: string;
+          received_on?: string | null;
           effective_due_date: string;
           premium?: number;
           installments_count?: number;
@@ -373,10 +376,12 @@ export type Database = {
           deleted_at?: string | null;
         },
         {
+          condominium_id?: string;
           insurer?: string;
           policy_number?: string;
           start_date?: string;
           end_date?: string;
+          received_on?: string | null;
           effective_due_date?: string;
           premium?: number;
           installments_count?: number;
@@ -608,6 +613,7 @@ export type Database = {
           created_by?: string | null;
         },
         {
+          condominium_id?: string;
           type?: AssemblyType;
           assembly_date?: string;
           notice_deadline?: string;

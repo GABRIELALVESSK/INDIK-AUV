@@ -8,6 +8,12 @@ import {
 } from "@/src/services/report.service";
 import { upsertNotificationRule } from "@/src/services/settings.service";
 import { createCourier } from "@/src/services/shipments.service";
+import {
+  createUserAccount,
+  deleteUserAccount,
+  toggleUserAccountActive,
+  updateUserAccount,
+} from "@/src/services/users.service";
 import type {
   AppRole,
   NotificationEventType,
@@ -67,6 +73,59 @@ export async function createCourierAction(formData: FormData) {
     password: String(formData.get("password") ?? ""),
   });
 
+  if (res.ok) {
+    revalidatePath("/configuracoes");
+    revalidatePath("/expedicao");
+  }
+  return res;
+}
+
+export async function createUserAccountAction(formData: FormData) {
+  const res = await createUserAccount({
+    full_name: String(formData.get("full_name") ?? ""),
+    email: String(formData.get("email") ?? ""),
+    password: String(formData.get("password") ?? ""),
+    role: String(formData.get("role") ?? "operador") as AppRole,
+  });
+
+  if (res.ok) {
+    revalidatePath("/configuracoes");
+    revalidatePath("/expedicao");
+  }
+  return res;
+}
+
+export async function updateUserAccountAction(formData: FormData) {
+  const rawPassword = String(formData.get("password") ?? "").trim();
+  const res = await updateUserAccount({
+    id: String(formData.get("id") ?? ""),
+    full_name: String(formData.get("full_name") ?? ""),
+    email: String(formData.get("email") ?? ""),
+    role: String(formData.get("role") ?? "operador") as AppRole,
+    password: rawPassword || undefined,
+  });
+
+  if (res.ok) {
+    revalidatePath("/configuracoes");
+    revalidatePath("/expedicao");
+  }
+  return res;
+}
+
+export async function toggleUserAccountActiveAction(
+  id: string,
+  active: boolean,
+) {
+  const res = await toggleUserAccountActive(id, active);
+  if (res.ok) {
+    revalidatePath("/configuracoes");
+    revalidatePath("/expedicao");
+  }
+  return res;
+}
+
+export async function deleteUserAccountAction(id: string) {
+  const res = await deleteUserAccount(id);
   if (res.ok) {
     revalidatePath("/configuracoes");
     revalidatePath("/expedicao");

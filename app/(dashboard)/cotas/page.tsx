@@ -14,13 +14,13 @@ export default async function QuotasPage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+    <div className="mx-auto max-w-6xl space-y-4">
+      <div className="flex flex-col gap-0.5">
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">
           Controle de Cotas Mensais
         </h1>
-        <p className="text-sm text-slate-500">
-          Acompanhe a quantidade esperada e recebida da gráfica por condomínio e mês.
+        <p className="text-xs text-slate-500">
+          Cotas recebidas e pendentes por condomínio (mês de referência seguinte ao vigente).
         </p>
       </div>
       {!res.ok ? (

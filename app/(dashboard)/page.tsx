@@ -4,7 +4,6 @@ import {
   Building2,
   CalendarDays,
   ClipboardList,
-  CreditCard,
   ShieldCheck,
   Truck,
 } from "lucide-react";
@@ -49,12 +48,6 @@ export default async function DashboardHomePage() {
       title: "Assembleias",
       desc: "Calendário de AGO/AGE e prazos de edital",
       icon: CalendarDays,
-    },
-    {
-      href: "/contas-a-pagar",
-      title: "Contas a Pagar",
-      desc: "Aprovações e baixas semanais/mensais",
-      icon: CreditCard,
     },
     {
       href: "/expedicao",

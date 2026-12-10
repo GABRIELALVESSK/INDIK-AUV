@@ -1,4 +1,5 @@
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
 import type { Database } from "@/src/lib/database.types";
 import {
   insurancePolicySchema,
@@ -21,6 +22,14 @@ export interface InsurancePolicyWithCondo extends InsurancePolicyRow {
 
 const INSURANCE_ROLES = new Set(["admin", "gestor", "seguros"]);
 
+const RECEIVED_TAG_REGEX = /\[RECEBIDA:(\d{4}-\d{2}-\d{2})\]/;
+
+function extractReceivedOnFromNotes(notes: string | null): string | null {
+  if (!notes) return null;
+  const match = notes.match(RECEIVED_TAG_REGEX);
+  return match?.[1] ?? null;
+}
+
 export async function listInsurancePolicies(): Promise<
   ServiceResult<InsurancePolicyWithCondo[]>
 > {
@@ -33,7 +42,7 @@ export async function listInsurancePolicies(): Promise<
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase
     .from("insurance_policies")
-    .select("*, condominiums(name)")
+    .select("*, condominiums(name, active)")
     .is("deleted_at", null)
     .order("effective_due_date", { ascending: true });
 
@@ -42,14 +51,29 @@ export async function listInsurancePolicies(): Promise<
     return { ok: false, error: "Não foi possível carregar as apólices." };
   }
 
-  const mapped: InsurancePolicyWithCondo[] = (data ?? []).map((row) => {
-    const condo = row.condominiums as unknown as { name: string } | null;
-    return {
-      ...row,
-      premium: Number(row.premium),
-      condominium_name: condo?.name ?? "-",
-    };
-  });
+  const mapped: InsurancePolicyWithCondo[] = (data ?? [])
+    .filter((row) => {
+      const condo = row.condominiums as unknown as {
+        name: string;
+        active: boolean;
+      } | null;
+      return condo ? condo.active !== false : true;
+    })
+    .map((row) => {
+      const condo = row.condominiums as unknown as {
+        name: string;
+        active: boolean;
+      } | null;
+      const rawReceived =
+        (row as { received_on?: string | null }).received_on ??
+        extractReceivedOnFromNotes(row.notes);
+      return {
+        ...row,
+        received_on: rawReceived,
+        premium: Number(row.premium),
+        condominium_name: condo?.name ?? "-",
+      };
+    });
 
   return { ok: true, data: mapped };
 }
@@ -72,7 +96,7 @@ export async function createInsurancePolicy(
   }
 
   const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("insurance_policies")
     .insert({
       organization_id: session.organization.id,
@@ -84,12 +108,162 @@ export async function createInsurancePolicy(
     .select("*")
     .single();
 
-  if (error) {
-    logger.error("Erro ao criar apólice", { error: error.message });
+  // Fallback compatível caso a coluna received_on ainda não tenha sido aplicada no banco
+  if (error && error.message.includes("received_on")) {
+    const { received_on, ...rest } = parsed.data;
+    const taggedNotes = received_on
+      ? [rest.notes, `[RECEBIDA:${received_on}]`].filter(Boolean).join(" ")
+      : rest.notes;
+
+    const retry = await supabase
+      .from("insurance_policies")
+      .insert({
+        organization_id: session.organization.id,
+        created_by: session.userId,
+        ...rest,
+        notes: taggedNotes,
+        effective_due_date: parsed.data.end_date,
+        attachment_status: "sem_anexo",
+      })
+      .select("*")
+      .single();
+
+    data = retry.data
+      ? { ...retry.data, received_on: received_on ?? null }
+      : null;
+    error = retry.error;
+  }
+
+  if (error || !data) {
+    logger.error("Erro ao criar apólice", { error: error?.message });
     return { ok: false, error: "Não foi possível cadastrar a apólice." };
   }
 
   return { ok: true, data };
+}
+
+export async function updateInsurancePolicy(
+  policyId: string,
+  rawInput: InsurancePolicyInput,
+): Promise<ServiceResult<InsurancePolicyRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!INSURANCE_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para editar apólices." };
+  }
+
+  const parsed = insurancePolicySchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados da apólice inválidos.",
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data: existing } = await admin
+    .from("insurance_policies")
+    .select("id, notes")
+    .eq("id", policyId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (!existing) {
+    return { ok: false, error: "Apólice não encontrada." };
+  }
+
+  const { data: maxInstallment } = await admin
+    .from("policy_installments")
+    .select("due_date")
+    .eq("policy_id", policyId)
+    .is("deleted_at", null)
+    .order("due_date", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const effectiveDueDate = maxInstallment?.due_date ?? parsed.data.end_date;
+
+  let { data, error } = await admin
+    .from("insurance_policies")
+    .update({
+      ...parsed.data,
+      effective_due_date: effectiveDueDate,
+    })
+    .eq("id", policyId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error && error.message.includes("received_on")) {
+    const { received_on, ...rest } = parsed.data;
+    const baseNotes = (rest.notes ?? existing.notes ?? "")
+      .replace(/\[RECEBIDA:\d{4}-\d{2}-\d{2}\]/g, "")
+      .trim();
+    const taggedNotes = received_on
+      ? [baseNotes, `[RECEBIDA:${received_on}]`].filter(Boolean).join(" ")
+      : baseNotes || null;
+
+    const retry = await admin
+      .from("insurance_policies")
+      .update({
+        ...rest,
+        notes: taggedNotes,
+        effective_due_date: effectiveDueDate,
+      })
+      .eq("id", policyId)
+      .eq("organization_id", session.organization.id)
+      .is("deleted_at", null)
+      .select("*")
+      .single();
+
+    data = retry.data
+      ? { ...retry.data, received_on: received_on ?? null }
+      : null;
+    error = retry.error;
+  }
+
+  if (error || !data) {
+    logger.error("Erro ao atualizar apólice", { error: error?.message, policyId });
+    return { ok: false, error: "Não foi possível atualizar a apólice." };
+  }
+
+  return { ok: true, data };
+}
+
+export async function deleteInsurancePolicy(
+  policyId: string,
+): Promise<ServiceResult<null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!INSURANCE_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para excluir apólices." };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const nowIso = new Date().toISOString();
+
+  const { error } = await admin
+    .from("insurance_policies")
+    .update({ deleted_at: nowIso })
+    .eq("id", policyId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null);
+
+  if (error) {
+    logger.error("Erro ao excluir apólice", { error: error.message, policyId });
+    return { ok: false, error: "Não foi possível excluir a apólice." };
+  }
+
+  await admin
+    .from("policy_installments")
+    .update({ deleted_at: nowIso })
+    .eq("policy_id", policyId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null);
+
+  return { ok: true, data: null };
 }
 
 export async function addPolicyInstallment(

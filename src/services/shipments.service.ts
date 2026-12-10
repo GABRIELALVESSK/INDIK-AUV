@@ -97,6 +97,48 @@ export async function listDeliveryRoutes(): Promise<
   };
 }
 
+async function resolveDefaultCourierId(
+  organizationId: string,
+  routeId?: string | null,
+): Promise<string | null> {
+  const admin = createSupabaseAdminClient();
+
+  let preferredName: string | null = null;
+  if (routeId) {
+    const { data: route } = await admin
+      .from("delivery_routes")
+      .select("default_courier_id, default_courier_name")
+      .eq("id", routeId)
+      .eq("organization_id", organizationId)
+      .is("deleted_at", null)
+      .maybeSingle();
+
+    if (route?.default_courier_id) return route.default_courier_id;
+    preferredName = route?.default_courier_name ?? null;
+  }
+
+  const { data: couriers } = await admin
+    .from("profiles")
+    .select("id, full_name")
+    .eq("organization_id", organizationId)
+    .eq("role", "entregador")
+    .eq("active", true)
+    .is("deleted_at", null)
+    .order("full_name", { ascending: true });
+
+  if (!couriers || couriers.length === 0) return null;
+
+  if (preferredName) {
+    const lower = preferredName.trim().toLowerCase();
+    const matched = couriers.find((c) =>
+      c.full_name.toLowerCase().includes(lower),
+    );
+    if (matched) return matched.id;
+  }
+
+  return couriers[0]!.id;
+}
+
 export async function generateShipmentsFromRoute(params: {
   route_id: string;
   sent_on: string;
@@ -134,6 +176,11 @@ export async function generateShipmentsFromRoute(params: {
     .eq("sent_on", params.sent_on)
     .is("deleted_at", null);
 
+  const resolvedCourierId =
+    params.assigned_to ||
+    (await resolveDefaultCourierId(session.organization.id, params.route_id)) ||
+    session.userId;
+
   const existingSet = new Set((existing ?? []).map((e) => e.condominium_id));
   const toInsert = stops
     .filter((s) => !existingSet.has(s.condominium_id))
@@ -143,10 +190,10 @@ export async function generateShipmentsFromRoute(params: {
       route_id: params.route_id,
       condominium_id: s.condominium_id,
       operation_type: params.operation_type,
-      description: params.description.trim() || "Malote diário",
+      description: params.description.trim() || "Retirar malote",
       sent_on: params.sent_on,
       scheduled_time: s.scheduled_time,
-      assigned_to: params.assigned_to || session.userId,
+      assigned_to: resolvedCourierId,
       status: "em_rota" as const,
     }));
 
@@ -164,6 +211,71 @@ export async function generateShipmentsFromRoute(params: {
   }
 
   return { ok: true, data: { created: toInsert.length } };
+}
+
+export async function deleteShipmentsByRouteDate(
+  routeId: string,
+  sentOn: string,
+): Promise<ServiceResult<{ deleted: number }>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!DELETE_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Apenas administradores e gestores podem excluir rotas lançadas." };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("shipments")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("organization_id", session.organization.id)
+    .eq("route_id", routeId)
+    .eq("sent_on", sentOn)
+    .is("deleted_at", null)
+    .select("id");
+
+  if (error) {
+    logger.error("Erro ao excluir rota lançada", { error: error.message, routeId, sentOn });
+    return { ok: false, error: "Não foi possível excluir a rota lançada." };
+  }
+
+  return { ok: true, data: { deleted: data?.length ?? 0 } };
+}
+
+export async function manualDeliverShipment(
+  id: string,
+  note?: string,
+): Promise<ServiceResult<Database["public"]["Tables"]["shipments"]["Row"]>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!DISPATCH_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para baixa manual." };
+  }
+
+  const label = note?.trim()
+    ? `Manual: ${note.trim()}`
+    : `Manual (${session.profile.full_name})`;
+
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("shipments")
+    .update({
+      status: "entregue",
+      receiver_name: label,
+      delivered_at: new Date().toISOString(),
+      delivered_by: session.userId,
+    })
+    .eq("id", id)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    logger.error("Erro ao dar baixa manual", { error: error?.message, id });
+    return { ok: false, error: "Não foi possível registrar a baixa manual." };
+  }
+
+  return { ok: true, data };
 }
 
 export async function listCouriers(): Promise<ServiceResult<CourierOption[]>> {
@@ -186,7 +298,13 @@ export async function listCouriers(): Promise<ServiceResult<CourierOption[]>> {
     return { ok: false, error: "Não foi possível carregar os entregadores." };
   }
 
-  return { ok: true, data: data ?? [] };
+  const sorted = (data ?? []).sort((a, b) => {
+    if (a.role === "entregador" && b.role !== "entregador") return -1;
+    if (a.role !== "entregador" && b.role === "entregador") return 1;
+    return a.full_name.localeCompare(b.full_name, "pt-BR");
+  });
+
+  return { ok: true, data: sorted };
 }
 
 export async function createCourier(rawInput: {
@@ -326,6 +444,11 @@ export async function createShipment(
     };
   }
 
+  const resolvedCourierId =
+    parsed.data.assigned_to ||
+    (await resolveDefaultCourierId(session.organization.id)) ||
+    session.userId;
+
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase
     .from("shipments")
@@ -338,7 +461,7 @@ export async function createShipment(
       notes: parsed.data.notes ?? null,
       sent_on: parsed.data.sent_on,
       scheduled_time: parsed.data.scheduled_time ?? null,
-      assigned_to: parsed.data.assigned_to ?? session.userId,
+      assigned_to: resolvedCourierId,
       status: "em_rota",
     })
     .select("*")

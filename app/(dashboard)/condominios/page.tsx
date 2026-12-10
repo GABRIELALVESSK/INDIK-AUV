@@ -1,7 +1,10 @@
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
-import { listCondominiums } from "@/src/services/condominium.service";
-import { CondominiumsManager } from "@/src/components/condominios/condominiums-manager";
+import {
+  getCondominiumDossier,
+  listCondominiums,
+} from "@/src/services/condominium.service";
+import { CondominiumHub } from "@/src/components/condominios/condominium-hub";
 
 export default async function CondominiumsPage() {
   const session = await getCurrentSessionContext();
@@ -13,14 +16,21 @@ export default async function CondominiumsPage() {
   const canManage =
     session.profile.role === "admin" || session.profile.role === "gestor";
 
+  const condos = result.data ?? [];
+  const firstActive = condos.find((c) => c.active) ?? condos[0] ?? null;
+  const dossierRes = firstActive
+    ? await getCondominiumDossier(firstActive.id)
+    : null;
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Condomínios
+    <div className="mx-auto max-w-6xl space-y-4">
+      <div className="flex flex-col gap-0.5">
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">
+          Condomínios — Painel Consolidado
         </h1>
-        <p className="text-sm text-slate-500">
-          Cadastro de condomínios da organização {session.organization.name}.
+        <p className="text-xs text-slate-500">
+          Consulte triagem, seguros, cotas, balancetes e assembleias de cada
+          condomínio.
         </p>
       </div>
 
@@ -32,8 +42,10 @@ export default async function CondominiumsPage() {
           {result.error}
         </div>
       ) : (
-        <CondominiumsManager
-          initialItems={result.data ?? []}
+        <CondominiumHub
+          condominiums={condos}
+          initialSelectedId={firstActive?.id ?? null}
+          initialDossier={dossierRes?.ok ? (dossierRes.data ?? null) : null}
           canManage={canManage}
         />
       )}

@@ -22,6 +22,15 @@ export const insurancePolicySchema = z
       .max(80),
     start_date: isoDate,
     end_date: isoDate,
+    received_on: z
+      .string()
+      .trim()
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null))
+      .refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), {
+        message: "Informe uma data de recebimento válida (AAAA-MM-DD).",
+      }),
     premium: z.coerce.number().min(0, "O prêmio não pode ser negativo."),
     installments_count: z.coerce.number().int().min(1).max(36),
     notes: z

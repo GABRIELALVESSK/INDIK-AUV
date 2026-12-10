@@ -1,4 +1,5 @@
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
 import type { Database } from "@/src/lib/database.types";
 import {
   assemblySchema,
@@ -123,6 +124,31 @@ export async function upsertQuotaControl(
   return { ok: true, data };
 }
 
+export async function deleteQuotaControl(
+  quotaId: string,
+): Promise<ServiceResult<null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!OP_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para excluir cotas." };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { error } = await admin
+    .from("quota_controls")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("id", quotaId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null);
+
+  if (error) {
+    logger.error("Erro ao excluir cota", { error: error.message, quotaId });
+    return { ok: false, error: "Não foi possível excluir a cota." };
+  }
+
+  return { ok: true, data: null };
+}
+
 export async function listBalanceSheets(): Promise<
   ServiceResult<BalanceSheetRow[]>
 > {
@@ -132,7 +158,7 @@ export async function listBalanceSheets(): Promise<
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase
     .from("balance_sheets")
-    .select("*, condominiums(name)")
+    .select("*, condominiums(name, active)")
     .is("deleted_at", null)
     .order("reference_month", { ascending: false })
     .order("due_date", { ascending: true });
@@ -144,11 +170,19 @@ export async function listBalanceSheets(): Promise<
 
   return {
     ok: true,
-    data: (data ?? []).map((r) => ({
-      ...r,
-      condominium_name:
-        (r.condominiums as unknown as { name: string } | null)?.name ?? "-",
-    })),
+    data: (data ?? [])
+      .filter((r) => {
+        const condo = r.condominiums as unknown as {
+          name: string;
+          active: boolean;
+        } | null;
+        return condo ? condo.active !== false : true;
+      })
+      .map((r) => ({
+        ...r,
+        condominium_name:
+          (r.condominiums as unknown as { name: string } | null)?.name ?? "-",
+      })),
   };
 }
 
@@ -223,7 +257,7 @@ export async function listAssemblies(): Promise<ServiceResult<AssemblyRow[]>> {
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase
     .from("assemblies")
-    .select("*, condominiums(name)")
+    .select("*, condominiums(name, active)")
     .is("deleted_at", null)
     .order("assembly_date", { ascending: true });
 
@@ -234,11 +268,19 @@ export async function listAssemblies(): Promise<ServiceResult<AssemblyRow[]>> {
 
   return {
     ok: true,
-    data: (data ?? []).map((r) => ({
-      ...r,
-      condominium_name:
-        (r.condominiums as unknown as { name: string } | null)?.name ?? "-",
-    })),
+    data: (data ?? [])
+      .filter((r) => {
+        const condo = r.condominiums as unknown as {
+          name: string;
+          active: boolean;
+        } | null;
+        return condo ? condo.active !== false : true;
+      })
+      .map((r) => ({
+        ...r,
+        condominium_name:
+          (r.condominiums as unknown as { name: string } | null)?.name ?? "-",
+      })),
   };
 }
 
@@ -275,4 +317,71 @@ export async function createAssembly(
     return { ok: false, error: "Não foi possível registrar a assembleia." };
   }
   return { ok: true, data };
+}
+
+export async function updateAssembly(
+  assemblyId: string,
+  rawInput: AssemblyInput,
+): Promise<ServiceResult<Database["public"]["Tables"]["assemblies"]["Row"]>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!OP_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para editar assembleias." };
+  }
+
+  const parsed = assemblySchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados da assembleia inválidos.",
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("assemblies")
+    .update({ ...parsed.data })
+    .eq("id", assemblyId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    logger.error("Erro ao atualizar assembleia", {
+      error: error?.message,
+      assemblyId,
+    });
+    return { ok: false, error: "Não foi possível atualizar a assembleia." };
+  }
+
+  return { ok: true, data };
+}
+
+export async function deleteAssembly(
+  assemblyId: string,
+): Promise<ServiceResult<null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!OP_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para excluir assembleias." };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { error } = await admin
+    .from("assemblies")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("id", assemblyId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null);
+
+  if (error) {
+    logger.error("Erro ao excluir assembleia", {
+      error: error.message,
+      assemblyId,
+    });
+    return { ok: false, error: "Não foi possível excluir a assembleia." };
+  }
+
+  return { ok: true, data: null };
 }

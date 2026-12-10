@@ -1,4 +1,5 @@
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
 import type { Database } from "@/src/lib/database.types";
 import {
   documentInputSchema,
@@ -15,6 +16,20 @@ export type DocumentRow = Database["public"]["Tables"]["documents"]["Row"];
 
 export interface DocumentWithCondo extends DocumentRow {
   condominium_name: string;
+}
+
+export interface TriageDocumentSearchItem extends DocumentWithCondo {
+  batch_date: string;
+  batch_status: "aberto" | "fechado";
+  is_treated: boolean;
+}
+
+export interface TriageSearchFilters {
+  condominiumId?: string;
+  query?: string;
+  date?: string;
+  amount?: number | null;
+  treatmentStatus?: "todos" | "em_aberto" | "tratado";
 }
 
 const TRIAGE_ROLES = new Set(["admin", "gestor", "operador"]);
@@ -283,5 +298,366 @@ export async function closeTriageBatch(
     };
   }
 
+  // Marca todos os documentos do lote como tratados (arquivado + data de envio/fechamento)
+  const admin = createSupabaseAdminClient();
+  const { error: docsUpdateErr } = await admin
+    .from("documents")
+    .update({
+      status: "arquivado",
+      sent_on: getTodayDateSaoPaulo(),
+    })
+    .eq("triage_batch_id", batchId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null);
+
+  if (docsUpdateErr) {
+    logger.warn("Lote fechado, mas falha ao marcar documentos como tratados", {
+      organizationId: session.organization.id,
+      batchId,
+      error: docsUpdateErr.message,
+    });
+  }
+
   return { ok: true, data };
+}
+
+export async function reopenTriageBatch(
+  batchId: string,
+): Promise<ServiceResult<TriageBatchRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  if (!TRIAGE_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para reabrir lotes.",
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("triage_batches")
+    .update({
+      status: "aberto",
+      closed_at: null,
+      closed_by: null,
+    })
+    .eq("id", batchId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error) {
+    logger.error("Erro ao reabrir lote de triagem", {
+      organizationId: session.organization.id,
+      batchId,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível reabrir o lote." };
+  }
+
+  return { ok: true, data };
+}
+
+export async function getOrOpenBatchWithDocs(batchDate: string): Promise<
+  ServiceResult<{ batch: TriageBatchRow | null; documents: DocumentWithCondo[] }>
+> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  const canEdit = TRIAGE_ROLES.has(session.profile.role);
+  const existing = await getBatchByDate(batchDate);
+  if (!existing.ok) {
+    return { ok: false, error: existing.error };
+  }
+
+  let batch = existing.data ?? null;
+  if (!batch && canEdit) {
+    const opened = await openDailyTriageBatch(batchDate);
+    if (!opened.ok) {
+      return { ok: false, error: opened.error };
+    }
+    batch = opened.data ?? null;
+  }
+
+  if (!batch) {
+    return { ok: true, data: { batch: null, documents: [] } };
+  }
+
+  const docsRes = await listDocumentsByBatch(batch.id);
+  if (!docsRes.ok) {
+    return { ok: false, error: docsRes.error };
+  }
+
+  return {
+    ok: true,
+    data: {
+      batch,
+      documents: docsRes.data ?? [],
+    },
+  };
+}
+
+export async function searchTriageDocuments(
+  filters: TriageSearchFilters = {},
+): Promise<ServiceResult<TriageDocumentSearchItem[]>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  let query = supabase
+    .from("documents")
+    .select("*, condominiums(name), triage_batches(batch_date, status)")
+    .is("deleted_at", null)
+    .order("received_on", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  if (filters.condominiumId) {
+    query = query.eq("condominium_id", filters.condominiumId);
+  }
+
+  if (filters.date) {
+    query = query.eq("received_on", filters.date);
+  }
+
+  if (
+    typeof filters.amount === "number" &&
+    Number.isFinite(filters.amount) &&
+    filters.amount >= 0
+  ) {
+    query = query
+      .gte("amount", Number((filters.amount - 0.005).toFixed(2)))
+      .lte("amount", Number((filters.amount + 0.005).toFixed(2)));
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    logger.error("Erro ao consultar histórico de lançamentos da triagem", {
+      organizationId: session.organization.id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível consultar os lançamentos." };
+  }
+
+  const normalizedQuery = filters.query?.trim().toLowerCase() ?? "";
+
+  const mapped: TriageDocumentSearchItem[] = (data ?? [])
+    .map((row) => {
+      const condo = row.condominiums as unknown as { name: string } | null;
+      const batch = row.triage_batches as unknown as {
+        batch_date: string;
+        status: "aberto" | "fechado";
+      } | null;
+
+      const batchStatus = batch?.status ?? "aberto";
+      const isTreated = batchStatus === "fechado" || row.status === "arquivado";
+
+      return {
+        id: row.id,
+        organization_id: row.organization_id,
+        triage_batch_id: row.triage_batch_id,
+        condominium_id: row.condominium_id,
+        type: row.type,
+        reference_month: row.reference_month,
+        received_on: row.received_on,
+        due_date: row.due_date,
+        amount: Number(row.amount),
+        status: row.status,
+        sent_on: row.sent_on,
+        notes: row.notes,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        created_by: row.created_by,
+        deleted_at: row.deleted_at,
+        condominium_name: condo?.name ?? "Condomínio não identificado",
+        batch_date: batch?.batch_date ?? row.received_on,
+        batch_status: batchStatus,
+        is_treated: isTreated,
+      };
+    })
+    .filter((item) => {
+      if (filters.treatmentStatus === "tratado" && !item.is_treated) {
+        return false;
+      }
+      if (filters.treatmentStatus === "em_aberto" && item.is_treated) {
+        return false;
+      }
+      if (normalizedQuery) {
+        const haystack =
+          `${item.condominium_name} ${item.notes ?? ""}`.toLowerCase();
+        if (!haystack.includes(normalizedQuery)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+  return { ok: true, data: mapped };
+}
+
+export interface UpdateDocumentInput {
+  condominium_id: string;
+  type: DocumentRow["type"];
+  due_date: string;
+  amount: number;
+  notes?: string | null;
+}
+
+export async function updateTriageDocument(
+  documentId: string,
+  rawInput: UpdateDocumentInput,
+): Promise<ServiceResult<DocumentRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  if (!TRIAGE_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para editar documentos.",
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data: existing } = await admin
+    .from("documents")
+    .select("id, triage_batch_id, received_on, triage_batches(status)")
+    .eq("id", documentId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (!existing) {
+    return { ok: false, error: "Documento não encontrado." };
+  }
+
+  const parsed = documentInputSchema.safeParse({
+    triage_batch_id: existing.triage_batch_id,
+    condominium_id: rawInput.condominium_id,
+    type: rawInput.type,
+    reference_month: null,
+    received_on: existing.received_on,
+    due_date: rawInput.due_date,
+    amount: rawInput.amount,
+    notes: rawInput.notes ?? null,
+  });
+
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados do documento inválidos.",
+    };
+  }
+
+  const { data, error } = await admin
+    .from("documents")
+    .update({
+      condominium_id: parsed.data.condominium_id,
+      type: parsed.data.type,
+      due_date: parsed.data.due_date,
+      amount: parsed.data.amount,
+      notes: parsed.data.notes,
+    })
+    .eq("id", documentId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error) {
+    logger.error("Erro ao atualizar documento da triagem", {
+      organizationId: session.organization.id,
+      documentId,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível atualizar o documento." };
+  }
+
+  if (parsed.data.amount === 0) {
+    await admin
+      .from("payables")
+      .update({ deleted_at: new Date().toISOString(), status: "cancelado" })
+      .eq("document_id", documentId)
+      .eq("organization_id", session.organization.id)
+      .eq("status", "pendente")
+      .is("deleted_at", null);
+  }
+
+  return { ok: true, data };
+}
+
+export async function deleteTriageDocument(
+  documentId: string,
+  options?: { allowClosedBatch?: boolean },
+): Promise<ServiceResult<null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  if (!TRIAGE_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para remover documentos.",
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data: doc } = await admin
+    .from("documents")
+    .select("id, triage_batch_id, triage_batches(status)")
+    .eq("id", documentId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (!doc) {
+    return { ok: false, error: "Documento não encontrado." };
+  }
+
+  const batch = doc.triage_batches as unknown as { status: string } | null;
+  if (batch?.status === "fechado" && !options?.allowClosedBatch) {
+    return {
+      ok: false,
+      error: "Não é possível remover documentos de um lote já fechado/tratado.",
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error } = await admin
+    .from("documents")
+    .update({ deleted_at: nowIso })
+    .eq("id", documentId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null);
+
+  if (error) {
+    logger.error("Erro ao remover documento da triagem", {
+      organizationId: session.organization.id,
+      documentId,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível remover o documento." };
+  }
+
+  // Cancela/soft-delete a conta a pagar pendente vinculada, se ainda estiver pendente
+  await admin
+    .from("payables")
+    .update({ deleted_at: nowIso, status: "cancelado" })
+    .eq("document_id", documentId)
+    .eq("organization_id", session.organization.id)
+    .eq("status", "pendente")
+    .is("deleted_at", null);
+
+  return { ok: true, data: null };
 }

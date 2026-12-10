@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import {
   addPolicyInstallment,
   createInsurancePolicy,
+  deleteInsurancePolicy,
+  updateInsurancePolicy,
 } from "@/src/services/insurance.service";
 
 export async function createPolicyAction(formData: FormData) {
@@ -13,11 +15,35 @@ export async function createPolicyAction(formData: FormData) {
     policy_number: String(formData.get("policy_number") ?? ""),
     start_date: String(formData.get("start_date") ?? ""),
     end_date: String(formData.get("end_date") ?? ""),
+    received_on: String(formData.get("received_on") ?? "") || null,
     premium: Number(String(formData.get("premium") ?? "0").replace(",", ".")),
     installments_count: Number(formData.get("installments_count") ?? 1),
     notes: String(formData.get("notes") ?? "") || null,
   });
 
+  if (res.ok) revalidatePath("/seguros");
+  return res;
+}
+
+export async function updatePolicyAction(policyId: string, formData: FormData) {
+  const res = await updateInsurancePolicy(policyId, {
+    condominium_id: String(formData.get("condominium_id") ?? ""),
+    insurer: String(formData.get("insurer") ?? ""),
+    policy_number: String(formData.get("policy_number") ?? ""),
+    start_date: String(formData.get("start_date") ?? ""),
+    end_date: String(formData.get("end_date") ?? ""),
+    received_on: String(formData.get("received_on") ?? "") || null,
+    premium: Number(String(formData.get("premium") ?? "0").replace(",", ".")),
+    installments_count: Number(formData.get("installments_count") ?? 1),
+    notes: String(formData.get("notes") ?? "") || null,
+  });
+
+  if (res.ok) revalidatePath("/seguros");
+  return res;
+}
+
+export async function deletePolicyAction(policyId: string) {
+  const res = await deleteInsurancePolicy(policyId);
   if (res.ok) revalidatePath("/seguros");
   return res;
 }

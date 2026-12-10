@@ -13,11 +13,33 @@ export const reportRecipientInputSchema = z.object({
     .toLowerCase(),
 });
 
+const singleEmailSchema = z.string().trim().email();
+
 export const sendReportInputSchema = z.object({
   report_date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Data do relatório inválida.")
     .optional(),
+  custom_email: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined))
+    .refine(
+      (v) => {
+        if (!v) return true;
+        const parts = v
+          .split(/[,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return (
+          parts.length > 0 &&
+          parts.every((email) => singleEmailSchema.safeParse(email).success)
+        );
+      },
+      { message: "Informe um ou mais e-mails válidos (separados por vírgula)." },
+    ),
+  close_batch: z.boolean().optional().default(false),
 });
 
 export type ReportRecipientInput = z.infer<typeof reportRecipientInputSchema>;

@@ -5,9 +5,14 @@ import { useRouter } from "next/navigation";
 import {
   ArrowDownCircle,
   ArrowUpCircle,
+  Calendar,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   CloudOff,
+  LayoutGrid,
   Play,
   Plus,
   RefreshCw,
@@ -17,6 +22,14 @@ import {
   Truck,
   User,
 } from "lucide-react";
+import {
+  ExpeditionCalendar,
+  formatPeriodTitle,
+  getShipmentVisualStatus,
+  getWeekDates,
+  shiftAnchorDate,
+  type AdminPeriod,
+} from "@/src/components/expedicao/expedition-calendar";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type {
   CourierOption,
@@ -25,8 +38,10 @@ import type {
 } from "@/src/services/shipments.service";
 import {
   createShipmentAction,
+  deleteDailyRouteAction,
   deleteShipmentAction,
   generateDailyRouteAction,
+  manualDeliverShipmentAction,
 } from "@/app/(dashboard)/expedicao/actions";
 import { formatDateBR, formatDateTimeBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
@@ -51,6 +66,7 @@ export function ShipmentsManager({
   todayDate,
   canCreate,
   canDelete,
+  canDeliver,
 }: {
   initialItems: ShipmentWithCondo[];
   condominiums: CondominiumRow[];
@@ -59,10 +75,39 @@ export function ShipmentsManager({
   todayDate: string;
   canCreate: boolean;
   canDelete: boolean;
+  canDeliver: boolean;
 }) {
+  const defaultCourierId =
+    couriers.find((c) => c.role === "entregador")?.id ?? "";
   const router = useRouter();
   const [items, setItems] = useState(initialItems);
   const [routeFilter, setRouteFilter] = useState<string>("todas");
+  const [courierDate, setCourierDate] = useState<string>(() => {
+    const hasToday = initialItems.some((i) => i.sent_on === todayDate);
+    if (hasToday || initialItems.length === 0) return todayDate;
+    // Se ainda não há paradas hoje mas já há rota gerada (ex.: amanhã), abre direto nessa data
+    return initialItems[0]?.sent_on ?? todayDate;
+  });
+  const [courierShowAllDates, setCourierShowAllDates] = useState(false);
+  const [courierStatusFilter, setCourierStatusFilter] = useState<
+    "todas" | "pendentes" | "concluidas"
+  >("todas");
+
+  // Controles do Administrador: Dia / Semana / Mês + Calendário / Blocos + Formulários recolhíveis
+  const [adminPeriod, setAdminPeriod] = useState<AdminPeriod>("mes");
+  const [adminView, setAdminView] = useState<"blocos" | "calendario">(
+    "calendario",
+  );
+  const [adminAnchorDate, setAdminAnchorDate] = useState<string>(() => {
+    const hasToday = initialItems.some((i) => i.sent_on === todayDate);
+    if (hasToday || initialItems.length === 0) return todayDate;
+    return initialItems[0]?.sent_on ?? todayDate;
+  });
+  const [showRouteGenerator, setShowRouteGenerator] = useState(false);
+  const [showTaskForm, setShowTaskForm] = useState(false);
+  const [genRouteId, setGenRouteId] = useState(routes[0]?.id ?? "");
+  const [genDate, setGenDate] = useState(todayDate);
+
   const [selectedCondoId, setSelectedCondoId] = useState("");
   const [scheduledTime, setScheduledTime] = useState("");
   const [operationType, setOperationType] = useState<"entrega" | "retirada">("entrega");
@@ -75,11 +120,80 @@ export function ShipmentsManager({
     setItems(initialItems);
   }, [initialItems]);
 
+  const routedCondoIds = useMemo(
+    () => new Set(routes.flatMap((r) => r.stops.map((s) => s.condominium_id))),
+    [routes],
+  );
+
+  const remainingCondominiums = useMemo(
+    () =>
+      condominiums
+        .filter((c) => c.active && !routedCondoIds.has(c.id))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [condominiums, routedCondoIds],
+  );
+
+  const courierDayItems = useMemo(() => {
+    if (!canDeliver || courierShowAllDates) return items;
+    return items.filter((i) => i.sent_on === courierDate);
+  }, [items, canDeliver, courierShowAllDates, courierDate]);
+
+  const courierSummary = useMemo(() => {
+    const total = courierDayItems.length;
+    const done = courierDayItems.filter((i) => i.status === "entregue").length;
+    return { total, done, pending: total - done };
+  }, [courierDayItems]);
+
+  const adminPeriodItems = useMemo(() => {
+    if (canDeliver) return items;
+    if (adminPeriod === "dia") {
+      return items.filter((i) => i.sent_on === adminAnchorDate);
+    }
+    if (adminPeriod === "semana") {
+      const weekSet = new Set(getWeekDates(adminAnchorDate));
+      return items.filter((i) => weekSet.has(i.sent_on));
+    }
+    const monthPrefix = adminAnchorDate.slice(0, 7);
+    return items.filter((i) => i.sent_on.startsWith(monthPrefix));
+  }, [items, canDeliver, adminPeriod, adminAnchorDate]);
+
   const filteredItems = useMemo(() => {
-    if (routeFilter === "todas") return items;
-    if (routeFilter === "avulsas") return items.filter((i) => !i.route_id);
-    return items.filter((i) => i.route_id === routeFilter);
-  }, [items, routeFilter]);
+    let base = canDeliver ? courierDayItems : adminPeriodItems;
+    if (routeFilter === "restantes") {
+      base = base.filter((i) => !i.route_id);
+    } else if (routeFilter !== "todas") {
+      base = base.filter((i) => i.route_id === routeFilter);
+    }
+
+    if (canDeliver) {
+      if (courierStatusFilter === "pendentes") {
+        base = base.filter((i) => i.status !== "entregue");
+      } else if (courierStatusFilter === "concluidas") {
+        base = base.filter((i) => i.status === "entregue");
+      }
+      return [...base].sort((a, b) => {
+        if (a.status === "entregue" && b.status !== "entregue") return 1;
+        if (a.status !== "entregue" && b.status === "entregue") return -1;
+        return (a.scheduled_time ?? "99:99").localeCompare(
+          b.scheduled_time ?? "99:99",
+        );
+      });
+    }
+
+    return [...base].sort((a, b) => {
+      const dateCmp = a.sent_on.localeCompare(b.sent_on);
+      if (dateCmp !== 0) return dateCmp;
+      return (a.scheduled_time ?? "99:99").localeCompare(
+        b.scheduled_time ?? "99:99",
+      );
+    });
+  }, [
+    courierDayItems,
+    adminPeriodItems,
+    canDeliver,
+    routeFilter,
+    courierStatusFilter,
+  ]);
 
   const syncOfflineQueue = useCallback(async () => {
     const raw = localStorage.getItem(OFFLINE_KEY);
@@ -200,6 +314,87 @@ export function ShipmentsManager({
     });
   }
 
+  function handleDeleteDailyRoute() {
+    if (!genRouteId || !genDate) return;
+    const route = routes.find((r) => r.id === genRouteId);
+    const routeLabel = route?.name ?? "esta rota";
+    const dateLabel = formatDateBR(`${genDate}T12:00:00Z`);
+    if (
+      !window.confirm(
+        `Deseja excluir todos os lançamentos da ${routeLabel} no dia ${dateLabel}?`,
+      )
+    ) {
+      return;
+    }
+
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await deleteDailyRouteAction(genRouteId, genDate);
+      if (!res.ok || !res.data) {
+        setFeedback({
+          type: "error",
+          text: res.error ?? "Erro ao excluir rota do dia.",
+        });
+        return;
+      }
+      if (res.data.deleted === 0) {
+        setFeedback({
+          type: "error",
+          text: `Nenhum lançamento encontrado para ${routeLabel} em ${dateLabel}.`,
+        });
+        return;
+      }
+      setItems((prev) =>
+        prev.filter((i) => !(i.route_id === genRouteId && i.sent_on === genDate)),
+      );
+      setFeedback({
+        type: "ok",
+        text: `${res.data.deleted} lançamento(s) da ${routeLabel} em ${dateLabel} excluído(s).`,
+      });
+      router.refresh();
+    });
+  }
+
+  function handleManualDeliver(row: ShipmentWithCondo) {
+    if (
+      !window.confirm(
+        `Dar baixa manual em "${row.condominium_name}"? Ele ficará sinalizado em cinza (Baixa manual).`,
+      )
+    ) {
+      return;
+    }
+
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await manualDeliverShipmentAction(row.id);
+      if (!res.ok || !res.data) {
+        setFeedback({
+          type: "error",
+          text: res.error ?? "Erro ao dar baixa manual.",
+        });
+        return;
+      }
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === row.id
+            ? {
+                ...item,
+                status: "entregue",
+                receiver_name: res.data!.receiver_name,
+                delivered_at: res.data!.delivered_at,
+                delivered_by: res.data!.delivered_by,
+              }
+            : item,
+        ),
+      );
+      setFeedback({
+        type: "ok",
+        text: `Baixa manual registrada para ${row.condominium_name}.`,
+      });
+      router.refresh();
+    });
+  }
+
   async function handleDeliver(id: string) {
     const receiver = (receiverById[id] ?? "").trim();
     if (receiver.length < 2) {
@@ -275,7 +470,135 @@ export function ShipmentsManager({
         </div>
       )}
 
-      {canCreate && routes.length > 0 && (
+      {canCreate && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+          {/* Período (Dia / Semana / Mês) + Navegação */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              {(
+                [
+                  { key: "dia", label: "Dia" },
+                  { key: "semana", label: "Semana" },
+                  { key: "mes", label: "Mês" },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => setAdminPeriod(p.key)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    adminPeriod === p.key
+                      ? "bg-[#ea4c00] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 w-8 p-0"
+                onClick={() =>
+                  setAdminAnchorDate((d) => shiftAnchorDate(d, adminPeriod, -1))
+                }
+                title="Período anterior"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                onClick={() => setAdminAnchorDate(todayDate)}
+              >
+                Hoje
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 w-8 p-0"
+                onClick={() =>
+                  setAdminAnchorDate((d) => shiftAnchorDate(d, adminPeriod, 1))
+                }
+                title="Próximo período"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <span className="text-xs font-semibold capitalize text-slate-800 sm:text-sm">
+              {formatPeriodTitle(adminAnchorDate, adminPeriod)}
+            </span>
+          </div>
+
+          {/* Alternar Calendário vs Blocos + Botões de Lançamento */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setAdminView("calendario")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  adminView === "calendario"
+                    ? "bg-[#ea4c00] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                Calendário
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminView("blocos")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  adminView === "blocos"
+                    ? "bg-[#ea4c00] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                Blocos
+              </button>
+            </div>
+
+            {routes.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant={showRouteGenerator ? "outline" : "default"}
+                onClick={() => {
+                  setShowRouteGenerator((v) => !v);
+                  setShowTaskForm(false);
+                }}
+              >
+                <Route className="h-3.5 w-3.5" />
+                {showRouteGenerator ? "Fechar Rota" : "Gerar Rota"}
+              </Button>
+            )}
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setShowTaskForm((v) => !v);
+                setShowRouteGenerator(false);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {showTaskForm ? "Fechar Tarefa" : "Nova Tarefa"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {canCreate && showRouteGenerator && routes.length > 0 && (
         <Card className="border-l-4 border-l-[#ea4c00]">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
@@ -315,6 +638,8 @@ export function ShipmentsManager({
                 <select
                   id="rt-select"
                   name="route_id"
+                  value={genRouteId}
+                  onChange={(e) => setGenRouteId(e.target.value)}
                   required
                   className="flex h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm"
                 >
@@ -327,16 +652,24 @@ export function ShipmentsManager({
               </div>
               <div className="space-y-1">
                 <Label htmlFor="rt-date">Data</Label>
-                <Input id="rt-date" name="sent_on" type="date" defaultValue={todayDate} required />
+                <Input
+                  id="rt-date"
+                  name="sent_on"
+                  type="date"
+                  value={genDate}
+                  onChange={(e) => setGenDate(e.target.value)}
+                  required
+                />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="rt-courier">Entregador</Label>
                 <select
                   id="rt-courier"
                   name="assigned_to"
+                  defaultValue={defaultCourierId}
                   className="flex h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="">Padrão / Próprio</option>
+                  <option value="">Entregador padrão da rota</option>
                   {couriers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.full_name}
@@ -349,29 +682,42 @@ export function ShipmentsManager({
                 <select
                   id="rt-type"
                   name="operation_type"
-                  defaultValue="entrega"
+                  defaultValue="retirada"
                   className="flex h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="entrega">Entrega</option>
                   <option value="retirada">Retirada</option>
+                  <option value="entrega">Entrega</option>
                 </select>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="rt-desc">Descrição</Label>
-                <Input id="rt-desc" name="description" defaultValue="Malote diário" required />
+                <Input id="rt-desc" name="description" defaultValue="Retirar malote" required />
               </div>
-              <div className="flex items-end">
-                <Button type="submit" className="w-full" disabled={isPending}>
+              <div className="flex items-end gap-2">
+                <Button type="submit" className="flex-1" disabled={isPending}>
                   <Play className="h-4 w-4" />
                   Gerar Rota
                 </Button>
+                {canDelete && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="shrink-0 border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                    title="Excluir todos os lançamentos desta rota na data selecionada"
+                    disabled={isPending || !genRouteId || !genDate}
+                    onClick={handleDeleteDailyRoute}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Excluir
+                  </Button>
+                )}
               </div>
             </form>
           </CardContent>
         </Card>
       )}
 
-      {canCreate && (
+      {canCreate && showTaskForm && (
         <Card>
           <CardHeader className="border-b border-neutral-100 pb-4">
             <CardTitle className="text-base">Nova Tarefa de Expedição</CardTitle>
@@ -414,9 +760,10 @@ export function ShipmentsManager({
                     <select
                       id="sh-courier"
                       name="assigned_to"
+                      defaultValue={defaultCourierId}
                       className="flex h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 focus-visible:border-[#ea4c00] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ea4c00]/20"
                     >
-                      <option value="">Selecione o entregador...</option>
+                      <option value="">Entregador padrão</option>
                       {couriers.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.full_name} ({c.role})
@@ -540,17 +887,99 @@ export function ShipmentsManager({
         </div>
       )}
 
+      {canDeliver && (
+        <div className="rounded-xl border border-orange-200 bg-orange-50/60 p-3.5 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                <Route className="h-4 w-4 text-[#ea4c00]" />
+                {courierShowAllDates
+                  ? "Todas as Rotas"
+                  : `Rota de ${formatDateBR(`${courierDate}T12:00:00Z`)}`}
+              </div>
+              <p className="text-xs text-slate-600">
+                <strong>{courierSummary.done}</strong> de{" "}
+                <strong>{courierSummary.total}</strong> concluída(s) ·{" "}
+                <strong>{courierSummary.pending}</strong> pendente(s)
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                type="date"
+                value={courierDate}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setCourierDate(e.target.value);
+                    setCourierShowAllDates(false);
+                  }
+                }}
+                aria-label="Dia da rota"
+                className="h-9 w-40 bg-white text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant={courierShowAllDates ? "default" : "outline"}
+                onClick={() => setCourierShowAllDates((v) => !v)}
+              >
+                {courierShowAllDates ? "Só o dia" : "Todos os dias"}
+              </Button>
+            </div>
+          </div>
+
+          {courierSummary.total > 0 && (
+            <div className="h-2 w-full overflow-hidden rounded-full bg-orange-100">
+              <div
+                className="h-full rounded-full bg-[#ea4c00] transition-all"
+                style={{
+                  width: `${Math.round((courierSummary.done / courierSummary.total) * 100)}%`,
+                }}
+              />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { key: "todas", label: `Todas (${courierSummary.total})` },
+                {
+                  key: "pendentes",
+                  label: `Pendentes (${courierSummary.pending})`,
+                },
+                {
+                  key: "concluidas",
+                  label: `Concluídas (${courierSummary.done})`,
+                },
+              ] as const
+            ).map((st) => (
+              <Button
+                key={st.key}
+                type="button"
+                size="sm"
+                variant={courierStatusFilter === st.key ? "default" : "outline"}
+                onClick={() => setCourierStatusFilter(st.key)}
+              >
+                {st.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {routes.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
           <Button
             size="sm"
             variant={routeFilter === "todas" ? "default" : "outline"}
             onClick={() => setRouteFilter("todas")}
           >
-            Todas ({items.length})
+            Todas ({(canDeliver ? courierDayItems : adminPeriodItems).length})
           </Button>
           {routes.map((r) => {
-            const count = items.filter((i) => i.route_id === r.id).length;
+            const count = (canDeliver ? courierDayItems : adminPeriodItems).filter(
+              (i) => i.route_id === r.id,
+            ).length;
             return (
               <Button
                 key={r.id}
@@ -562,16 +991,91 @@ export function ShipmentsManager({
               </Button>
             );
           })}
-          <Button
-            size="sm"
-            variant={routeFilter === "avulsas" ? "default" : "outline"}
-            onClick={() => setRouteFilter("avulsas")}
-          >
-            Avulsas ({items.filter((i) => !i.route_id).length})
-          </Button>
+          {canCreate && (
+            <Button
+              size="sm"
+              variant={routeFilter === "restantes" ? "default" : "outline"}
+              onClick={() => setRouteFilter("restantes")}
+            >
+              Restantes ({remainingCondominiums.length})
+            </Button>
+          )}
         </div>
       )}
 
+      {canCreate && routeFilter === "restantes" && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">
+              Condomínios Restantes ({remainingCondominiums.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {remainingCondominiums.length === 0 ? (
+              <div className="px-4 py-6 text-center text-sm text-neutral-500">
+                Todos os condomínios ativos já pertencem a uma rota fixa.
+              </div>
+            ) : (
+              <div className="divide-y divide-neutral-100">
+                {remainingCondominiums.map((condo) => (
+                  <div
+                    key={condo.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-neutral-50/70"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-neutral-900">
+                        {condo.name}
+                        {condo.default_visit_time && (
+                          <span className="ml-2 font-mono text-xs font-normal text-neutral-500">
+                            {condo.default_visit_time}
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-xs text-neutral-500">
+                        {condo.address}
+                      </div>
+                    </div>
+                    {canCreate && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setSelectedCondoId(condo.id);
+                          setScheduledTime(condo.default_visit_time ?? "");
+                          setShowTaskForm(true);
+                          setShowRouteGenerator(false);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Lançar Tarefa
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {canCreate && adminView === "calendario" && routeFilter !== "restantes" ? (
+        <ExpeditionCalendar
+          period={adminPeriod}
+          anchorDate={adminAnchorDate}
+          todayDate={todayDate}
+          items={filteredItems}
+          canDelete={canDelete}
+          isPending={isPending}
+          onSelectDay={(iso) => {
+            setAdminAnchorDate(iso);
+            setAdminPeriod("dia");
+          }}
+          onManualDeliver={canCreate ? handleManualDeliver : undefined}
+          onDelete={handleDelete}
+        />
+      ) : (
       <div className="grid gap-4 sm:grid-cols-2">
         {filteredItems.length === 0 ? (
           <Card className="sm:col-span-2">
@@ -580,19 +1084,27 @@ export function ShipmentsManager({
             </CardContent>
           </Card>
         ) : (
-          filteredItems.map((item) => (
+          filteredItems.map((item) => {
+            const st = getShipmentVisualStatus(item);
+            return (
             <Card key={item.id} className="flex flex-col justify-between">
               <CardHeader className="pb-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <CardTitle className="text-base truncate">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    {item.route_name && (
+                      <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#ea4c00]">
+                        {item.route_name}
+                        {item.scheduled_time ? ` · ${item.scheduled_time}` : ""}
+                      </div>
+                    )}
+                    <CardTitle className="text-base leading-snug">
                       {item.condominium_name}
                     </CardTitle>
-                    <p className="text-xs text-neutral-500">
+                    <p className="mt-0.5 text-xs text-neutral-500">
                       {item.condominium_address}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <Badge
                       variant={
                         item.operation_type === "retirada" ? "muted" : "default"
@@ -604,15 +1116,32 @@ export function ShipmentsManager({
                     </Badge>
                     <Badge
                       variant={
-                        item.status === "entregue" ? "success" : "default"
+                        st === "entregue"
+                          ? "success"
+                          : st === "manual"
+                            ? "muted"
+                            : "danger"
                       }
                     >
-                      {item.status === "entregue"
-                        ? "Concluída"
-                        : item.status === "em_rota"
-                          ? "Em rota"
-                          : "Pendente"}
+                      {st === "entregue"
+                        ? "Entregue"
+                        : st === "manual"
+                          ? "Baixa manual"
+                          : "Em aberto"}
                     </Badge>
+                    {canCreate && st === "aberto" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 w-7 p-0 text-neutral-400 hover:bg-slate-100 hover:text-slate-700"
+                        title="Dar baixa manual"
+                        disabled={isPending}
+                        onClick={() => handleManualDeliver(item)}
+                      >
+                        <Check className="h-4 w-4" />
+                      </Button>
+                    )}
                     {canDelete && (
                       <Button
                         type="button"
@@ -657,18 +1186,28 @@ export function ShipmentsManager({
                 </div>
 
                 {item.status === "entregue" ? (
-                  <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                  <div
+                    className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${
+                      st === "manual"
+                        ? "bg-slate-100 text-slate-700"
+                        : "bg-emerald-50 text-emerald-800"
+                    }`}
+                  >
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    {item.operation_type === "retirada"
-                      ? "Retirado com"
-                      : "Recebido por"}{" "}
-                    <strong>{item.receiver_name}</strong>
-                    {item.delivered_at
-                      ? ` em ${formatDateTimeBR(item.delivered_at)}`
-                      : ""}
+                    <span>
+                      {st === "manual"
+                        ? "Baixa manual:"
+                        : item.operation_type === "retirada"
+                          ? "Retirado com"
+                          : "Recebido por"}{" "}
+                      <strong>{item.receiver_name}</strong>
+                      {item.delivered_at
+                        ? ` em ${formatDateTimeBR(item.delivered_at)}`
+                        : ""}
+                    </span>
                   </div>
-                ) : (
-                  <div className="flex items-center gap-2 pt-1">
+                ) : canDeliver ? (
+                  <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
                     <Input
                       placeholder={
                         item.operation_type === "retirada"
@@ -682,21 +1221,24 @@ export function ShipmentsManager({
                           [item.id]: e.target.value,
                         }))
                       }
+                      className="h-10 sm:h-9"
                     />
                     <Button
                       size="sm"
-                      className="shrink-0 whitespace-nowrap"
+                      className="h-10 w-full shrink-0 whitespace-nowrap sm:h-9 sm:w-auto"
                       onClick={() => void handleDeliver(item.id)}
                     >
                       Dar Baixa
                     </Button>
                   </div>
-                )}
+                ) : null}
               </CardContent>
             </Card>
-          ))
+            );
+          })
         )}
       </div>
+      )}
     </div>
   );
 }

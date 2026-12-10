@@ -14,13 +14,13 @@ export default async function AssembliesPage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+    <div className="mx-auto max-w-6xl space-y-4">
+      <div className="flex flex-col gap-0.5">
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">
           Controle de Assembleias
         </h1>
-        <p className="text-sm text-slate-500">
-          Calendário de AGO e AGE com controle de prazo de edital/convocação.
+        <p className="text-xs text-slate-500">
+          Calendário de AGO e AGE com representante, prazo de edital e histórico por condomínio.
         </p>
       </div>
       {!res.ok ? (

@@ -29,6 +29,13 @@ export const condominiumInputSchema = z.object({
     .trim()
     .min(2, "O nome do condomínio deve ter pelo menos 2 caracteres.")
     .max(150, "O nome do condomínio deve ter no máximo 150 caracteres."),
+  external_code: z
+    .string()
+    .trim()
+    .max(30, "O código deve ter no máximo 30 caracteres.")
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
   cnpj: z
     .string()
     .trim()

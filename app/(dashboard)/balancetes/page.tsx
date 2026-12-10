@@ -14,13 +14,13 @@ export default async function BalanceSheetsPage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+    <div className="mx-auto max-w-6xl space-y-4">
+      <div className="flex flex-col gap-0.5">
+        <h1 className="text-xl font-bold tracking-tight text-slate-900">
           Controle de Balancetes
         </h1>
-        <p className="text-sm text-slate-500">
-          Acompanhamento de recebimento, vencimento e envio de balancetes por condomínio.
+        <p className="text-xs text-slate-500">
+          Acompanhamento de recebimento e envio de balancetes por condomínio.
         </p>
       </div>
       {!res.ok ? (

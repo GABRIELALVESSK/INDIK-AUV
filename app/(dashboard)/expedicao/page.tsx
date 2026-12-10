@@ -24,16 +24,18 @@ export default async function ShipmentsPage() {
     session.profile.role,
   );
   const canDelete = ["admin", "gestor"].includes(session.profile.role);
+  const canDeliver = session.profile.role === "entregador";
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#262626]">
-          Expedição e Rotas (PWA)
+    <div className="mx-auto max-w-6xl space-y-4">
+      <div className="flex flex-col gap-0.5">
+        <h1 className="text-xl font-bold tracking-tight text-[#262626]">
+          Expedição e Rotas
         </h1>
-        <p className="text-sm text-neutral-500">
-          Gere a Rota 1 ou Rota 2 em um clique ou lance tarefas avulsas com
-          horário pré-definido por condomínio e baixa offline no celular.
+        <p className="text-xs text-neutral-500">
+          {canDeliver
+            ? "Suas entregas e retiradas do dia com baixa offline pelo celular."
+            : "Gere a Rota 1 ou Rota 2 em 1 clique ou lance tarefas avulsas para o entregador."}
         </p>
       </div>
       {!res.ok ? (
@@ -49,6 +51,7 @@ export default async function ShipmentsPage() {
           todayDate={getTodayDateSaoPaulo()}
           canCreate={canCreate}
           canDelete={canDelete}
+          canDeliver={canDeliver}
         />
       )}
     </div>
