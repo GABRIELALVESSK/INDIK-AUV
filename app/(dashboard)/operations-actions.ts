@@ -77,7 +77,11 @@ export async function createAssemblyAction(formData: FormData) {
     assembly_date: String(formData.get("assembly_date") ?? ""),
     notice_deadline: String(formData.get("notice_deadline") ?? ""),
     status: String(formData.get("status") ?? "agendada") as AssemblyStatus,
+    meeting_mode: (String(formData.get("meeting_mode") ?? "presencial") === "online"
+      ? "online"
+      : "presencial") as "presencial" | "online",
     notes: String(formData.get("notes") ?? "") || null,
+    minutes_text: String(formData.get("minutes_text") ?? "").trim() || null,
   });
   if (res.ok) revalidatePath("/assembleias");
   return res;
@@ -93,7 +97,11 @@ export async function updateAssemblyAction(
     assembly_date: String(formData.get("assembly_date") ?? ""),
     notice_deadline: String(formData.get("notice_deadline") ?? ""),
     status: String(formData.get("status") ?? "agendada") as AssemblyStatus,
+    meeting_mode: (String(formData.get("meeting_mode") ?? "presencial") === "online"
+      ? "online"
+      : "presencial") as "presencial" | "online",
     notes: String(formData.get("notes") ?? "") || null,
+    minutes_text: String(formData.get("minutes_text") ?? "").trim() || null,
   });
   if (res.ok) revalidatePath("/assembleias");
   return res;

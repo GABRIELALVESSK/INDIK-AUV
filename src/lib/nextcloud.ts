@@ -2,9 +2,12 @@ import { logger } from "@/src/lib/logger";
 
 const MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 
-export type AllowedFileKind = "pdf" | "png" | "jpeg";
+export type AllowedFileKind = "pdf" | "png" | "jpeg" | "docx";
 
-export function detectAllowedFileKind(bytes: Uint8Array): AllowedFileKind | null {
+export function detectAllowedFileKind(
+  bytes: Uint8Array,
+  fileName?: string,
+): AllowedFileKind | null {
   if (bytes.length < 4) return null;
   // PDF: %PDF
   if (
@@ -27,6 +30,16 @@ export function detectAllowedFileKind(bytes: Uint8Array): AllowedFileKind | null
   // JPEG: FF D8 FF
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return "jpeg";
+  }
+  // DOCX: ZIP container (PK\x03\x04) with .docx extension
+  if (
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04 &&
+    fileName?.toLowerCase().endsWith(".docx")
+  ) {
+    return "docx";
   }
   return null;
 }
@@ -71,8 +84,102 @@ export interface NextcloudUploadResult {
   error?: string;
 }
 
+export interface NextcloudFolderResult {
+  ok: boolean;
+  basePath?: string;
+  error?: string;
+}
+
+function getNextcloudConfig(): {
+  webdavBase: string;
+  ocsUrl?: string;
+  authHeader: string;
+} | null {
+  const webdavBase = process.env.NEXTCLOUD_WEBDAV_URL?.replace(/\/+$/, "");
+  const ocsUrl = process.env.NEXTCLOUD_OCS_URL;
+  const username = process.env.NEXTCLOUD_USERNAME;
+  const appPassword = process.env.NEXTCLOUD_APP_PASSWORD;
+
+  if (!webdavBase || !username || !appPassword) {
+    return null;
+  }
+
+  return {
+    webdavBase,
+    ocsUrl,
+    authHeader: `Basic ${Buffer.from(`${username}:${appPassword}`).toString("base64")}`,
+  };
+}
+
+async function ensureWebdavFolders(
+  webdavBase: string,
+  authHeader: string,
+  folderSegments: string[],
+): Promise<void> {
+  let current = "";
+  for (const seg of folderSegments) {
+    current += `/${encodeURIComponent(seg)}`;
+    const mkcolRes = await fetch(`${webdavBase}${current}`, {
+      method: "MKCOL",
+      headers: { Authorization: authHeader },
+    });
+    if (!mkcolRes.ok && mkcolRes.status !== 405 && mkcolRes.status !== 301) {
+      throw new Error(`MKCOL falhou (${mkcolRes.status}) em ${current}`);
+    }
+  }
+}
+
+const CONDOMINIUM_SUBFOLDERS = [
+  "seguro",
+  "triagem",
+  "convocacoes",
+  "atas",
+] as const;
+
+export async function ensureCondominiumFoldersInNextcloud(params: {
+  organizationSlug: string;
+  condominiumName: string;
+}): Promise<NextcloudFolderResult> {
+  const config = getNextcloudConfig();
+  const baseSegments = [
+    "Sistema",
+    sanitizePathSegment(params.organizationSlug),
+    sanitizePathSegment(params.condominiumName),
+  ];
+  const basePath = `/${baseSegments.join("/")}`;
+
+  if (!config) {
+    logger.warn("Nextcloud não configurado; criação de pastas ignorada", {
+      basePath,
+    });
+    return {
+      ok: false,
+      basePath,
+      error: "Nextcloud não configurado.",
+    };
+  }
+
+  try {
+    for (const subfolder of CONDOMINIUM_SUBFOLDERS) {
+      await ensureWebdavFolders(config.webdavBase, config.authHeader, [
+        ...baseSegments,
+        subfolder,
+      ]);
+    }
+    return { ok: true, basePath };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logger.error("Falha ao criar pastas do condomínio no Nextcloud", {
+      basePath,
+      error: message,
+    });
+    return { ok: false, basePath, error: message };
+  }
+}
+
 export async function uploadToNextcloud(params: {
   bytes: Uint8Array;
+  fileName?: string;
   organizationSlug: string;
   condominiumName: string;
   type: string;
@@ -83,11 +190,11 @@ export async function uploadToNextcloud(params: {
     return { ok: false, error: "O arquivo excede o limite de 20 MB." };
   }
 
-  const kind = detectAllowedFileKind(params.bytes);
+  const kind = detectAllowedFileKind(params.bytes, params.fileName);
   if (!kind) {
     return {
       ok: false,
-      error: "Tipo de arquivo inválido. Envie apenas PDF, PNG ou JPEG.",
+      error: "Tipo de arquivo inválido. Envie apenas PDF, DOCX, PNG ou JPEG.",
     };
   }
 
@@ -101,12 +208,8 @@ export async function uploadToNextcloud(params: {
     extension: ext,
   });
 
-  const webdavBase = process.env.NEXTCLOUD_WEBDAV_URL?.replace(/\/+$/, "");
-  const ocsUrl = process.env.NEXTCLOUD_OCS_URL;
-  const username = process.env.NEXTCLOUD_USERNAME;
-  const appPassword = process.env.NEXTCLOUD_APP_PASSWORD;
-
-  if (!webdavBase || !username || !appPassword) {
+  const config = getNextcloudConfig();
+  if (!config) {
     logger.warn("Nextcloud não configurado; marcando anexo como pendente", {
       fullPath,
     });
@@ -118,21 +221,11 @@ export async function uploadToNextcloud(params: {
     };
   }
 
-  const authHeader = `Basic ${Buffer.from(`${username}:${appPassword}`).toString("base64")}`;
+  const { webdavBase, ocsUrl, authHeader } = config;
 
   try {
     // Cria pastas recursivamente via MKCOL
-    let current = "";
-    for (const seg of folderSegments) {
-      current += `/${encodeURIComponent(seg)}`;
-      const mkcolRes = await fetch(`${webdavBase}${current}`, {
-        method: "MKCOL",
-        headers: { Authorization: authHeader },
-      });
-      if (!mkcolRes.ok && mkcolRes.status !== 405 && mkcolRes.status !== 301) {
-        throw new Error(`MKCOL falhou (${mkcolRes.status}) em ${current}`);
-      }
-    }
+    await ensureWebdavFolders(webdavBase, authHeader, folderSegments);
 
     // Upload via PUT
     const encodedPath = fullPath
@@ -140,12 +233,18 @@ export async function uploadToNextcloud(params: {
       .map((s) => (s ? encodeURIComponent(s) : ""))
       .join("/");
 
+    const contentType =
+      kind === "pdf"
+        ? "application/pdf"
+        : kind === "docx"
+          ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          : `image/${kind}`;
+
     const putRes = await fetch(`${webdavBase}${encodedPath}`, {
       method: "PUT",
       headers: {
         Authorization: authHeader,
-        "Content-Type":
-          kind === "pdf" ? "application/pdf" : `image/${kind}`,
+        "Content-Type": contentType,
       },
       body: Buffer.from(params.bytes),
     });

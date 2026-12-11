@@ -54,6 +54,7 @@ export async function POST(request: Request) {
 
   const upload = await uploadToNextcloud({
     bytes,
+    fileName: file.name,
     organizationSlug: session.organization.slug,
     condominiumName: condoName,
     type: "seguro",

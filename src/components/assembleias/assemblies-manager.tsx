@@ -3,12 +3,17 @@
 import { useState, useTransition } from "react";
 import {
   Ban,
+  Calendar,
   CheckCircle2,
   ChevronUp,
+  ExternalLink,
+  FileText,
   History,
   Pencil,
   Plus,
   Trash2,
+  Upload,
+  Video,
   X,
 } from "lucide-react";
 import type { CondominiumRow } from "@/src/services/condominium.service";
@@ -161,6 +166,86 @@ export function AssembliesManager({
   const [createType, setCreateType] = useState<"AGO" | "AGE">("AGO");
   const [createNoticeDate, setCreateNoticeDate] = useState(todayIso);
   const [createAssemblyDate, setCreateAssemblyDate] = useState(todayIso);
+  const [createConvocationFile, setCreateConvocationFile] = useState<File | null>(null);
+  const [editConvocationFile, setEditConvocationFile] = useState<File | null>(null);
+  const [editMinutesFile, setEditMinutesFile] = useState<File | null>(null);
+
+  async function uploadAssemblyFile(
+    assemblyId: string,
+    docKind: "convocation" | "minutes",
+    file: File,
+  ): Promise<{ ok: boolean; path?: string | null; shareUrl?: string | null; error?: string }> {
+    const fd = new FormData();
+    fd.set("assembly_id", assemblyId);
+    fd.set("doc_kind", docKind);
+    fd.set("file", file);
+    const res = await fetch("/api/nextcloud/assembly", {
+      method: "POST",
+      body: fd,
+    });
+    return (await res.json()) as {
+      ok: boolean;
+      path?: string | null;
+      shareUrl?: string | null;
+      error?: string;
+    };
+  }
+
+  async function syncAssemblyCalendar(assemblyId: string, time?: string): Promise<{
+    ok: boolean;
+    notConfigured?: boolean;
+    eventId?: string | null;
+    htmlLink?: string | null;
+    meetUrl?: string | null;
+    error?: string;
+  }> {
+    const res = await fetch("/api/assemblies/calendar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assembly_id: assemblyId, time }),
+    });
+    return (await res.json()) as {
+      ok: boolean;
+      notConfigured?: boolean;
+      eventId?: string | null;
+      htmlLink?: string | null;
+      meetUrl?: string | null;
+      error?: string;
+    };
+  }
+
+  function handleSyncCalendarRow(row: AssemblyRow) {
+    const parsed = parseAssemblyNotes(row.notes);
+    setFeedback(null);
+    startTransition(async () => {
+      const cal = await syncAssemblyCalendar(row.id, parsed.time || undefined);
+      if (!cal.ok) {
+        setFeedback({
+          type: "error",
+          text: cal.error ?? "Não foi possível agendar no Google Agenda.",
+        });
+        return;
+      }
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === row.id
+            ? {
+                ...item,
+                google_calendar_event_id: cal.eventId ?? null,
+                google_calendar_event_url: cal.htmlLink ?? null,
+                meet_url: cal.meetUrl ?? null,
+              }
+            : item,
+        ),
+      );
+      setFeedback({
+        type: "ok",
+        text: cal.meetUrl
+          ? "Evento criado na agenda INDIC com link do Google Meet!"
+          : "Evento criado na agenda INDIC!",
+      });
+    });
+  }
 
   const itemsWithComputed = items.map((row) => {
     const parsed = parseAssemblyNotes(row.notes);
@@ -260,9 +345,11 @@ export function AssembliesManager({
     fd.set("condominium_id", String(rawFd.get("condominium_id") ?? ""));
     fd.set("type", String(rawFd.get("type") ?? "AGO"));
     fd.set("status", String(rawFd.get("status") ?? "agendada"));
+    fd.set("meeting_mode", String(rawFd.get("meeting_mode") ?? "presencial"));
     fd.set("notice_deadline", String(rawFd.get("notice_deadline") ?? ""));
     fd.set("assembly_date", String(rawFd.get("assembly_date") ?? ""));
     fd.set("notes", formatAssemblyNotes(rep, time, obs));
+    fd.set("minutes_text", String(rawFd.get("minutes_text") ?? ""));
 
     setFeedback(null);
 
@@ -275,9 +362,42 @@ export function AssembliesManager({
         });
         return;
       }
-      const condo = condominiums.find((c) => c.id === res.data!.condominium_id);
+
+      let createdRow = res.data;
+      let uploadWarning = "";
+
+      if (createConvocationFile) {
+        const up = await uploadAssemblyFile(
+          createdRow.id,
+          "convocation",
+          createConvocationFile,
+        );
+        if (up.ok) {
+          createdRow = {
+            ...createdRow,
+            convocation_path: up.path ?? null,
+            convocation_share_url: up.shareUrl ?? null,
+          };
+        } else {
+          uploadWarning = ` (Assembleia salva, mas convocação falhou: ${up.error ?? "erro no envio"})`;
+        }
+      }
+
+      const cal = await syncAssemblyCalendar(createdRow.id, time);
+      if (cal.ok) {
+        createdRow = {
+          ...createdRow,
+          google_calendar_event_id: cal.eventId ?? null,
+          google_calendar_event_url: cal.htmlLink ?? null,
+          meet_url: cal.meetUrl ?? null,
+        };
+      } else if (!cal.notConfigured) {
+        uploadWarning += ` (Google Agenda: ${cal.error ?? "erro ao agendar"})`;
+      }
+
+      const condo = condominiums.find((c) => c.id === createdRow.condominium_id);
       setItems((prev) =>
-        [...prev, { ...res.data!, condominium_name: condo?.name ?? "-" }].sort(
+        [...prev, { ...createdRow, condominium_name: condo?.name ?? "-" }].sort(
           (a, b) => a.assembly_date.localeCompare(b.assembly_date),
         ),
       );
@@ -286,8 +406,14 @@ export function AssembliesManager({
       setCreateType("AGO");
       setCreateNoticeDate(todayIso);
       setCreateAssemblyDate(todayIso);
+      setCreateConvocationFile(null);
       setShowCreateForm(false);
-      setFeedback({ type: "ok", text: "Assembleia registrada com sucesso." });
+      setFeedback({
+        type: uploadWarning ? "error" : "ok",
+        text: uploadWarning
+          ? `Assembleia registrada.${uploadWarning}`
+          : "Assembleia registrada com sucesso.",
+      });
     });
   }
 
@@ -304,9 +430,11 @@ export function AssembliesManager({
     fd.set("condominium_id", String(rawFd.get("condominium_id") ?? ""));
     fd.set("type", String(rawFd.get("type") ?? "AGO"));
     fd.set("status", String(rawFd.get("status") ?? "agendada"));
+    fd.set("meeting_mode", String(rawFd.get("meeting_mode") ?? "presencial"));
     fd.set("notice_deadline", String(rawFd.get("notice_deadline") ?? ""));
     fd.set("assembly_date", String(rawFd.get("assembly_date") ?? ""));
     fd.set("notes", formatAssemblyNotes(rep, time, obs));
+    fd.set("minutes_text", String(rawFd.get("minutes_text") ?? ""));
 
     setFeedback(null);
 
@@ -319,13 +447,51 @@ export function AssembliesManager({
         });
         return;
       }
-      const condo = condominiums.find((c) => c.id === res.data!.condominium_id);
+
+      let updatedRow = res.data;
+      const uploadErrors: string[] = [];
+
+      if (editConvocationFile) {
+        const upConv = await uploadAssemblyFile(
+          updatedRow.id,
+          "convocation",
+          editConvocationFile,
+        );
+        if (upConv.ok) {
+          updatedRow = {
+            ...updatedRow,
+            convocation_path: upConv.path ?? null,
+            convocation_share_url: upConv.shareUrl ?? null,
+          };
+        } else {
+          uploadErrors.push(`Convocação: ${upConv.error ?? "erro no envio"}`);
+        }
+      }
+
+      if (editMinutesFile) {
+        const upMin = await uploadAssemblyFile(
+          updatedRow.id,
+          "minutes",
+          editMinutesFile,
+        );
+        if (upMin.ok) {
+          updatedRow = {
+            ...updatedRow,
+            minutes_path: upMin.path ?? null,
+            minutes_share_url: upMin.shareUrl ?? null,
+          };
+        } else {
+          uploadErrors.push(`Ata: ${upMin.error ?? "erro no envio"}`);
+        }
+      }
+
+      const condo = condominiums.find((c) => c.id === updatedRow.condominium_id);
       setItems((prev) =>
         prev
           .map((item) =>
             item.id === editingAssembly.id
               ? {
-                  ...res.data!,
+                  ...updatedRow,
                   condominium_name:
                     condo?.name ?? editingAssembly.condominium_name,
                 }
@@ -333,8 +499,16 @@ export function AssembliesManager({
           )
           .sort((a, b) => a.assembly_date.localeCompare(b.assembly_date)),
       );
+      setEditConvocationFile(null);
+      setEditMinutesFile(null);
       setEditingAssembly(null);
-      setFeedback({ type: "ok", text: "Assembleia atualizada com sucesso." });
+      setFeedback({
+        type: uploadErrors.length > 0 ? "error" : "ok",
+        text:
+          uploadErrors.length > 0
+            ? `Assembleia atualizada, mas houve erro no envio: ${uploadErrors.join("; ")}`
+            : "Assembleia atualizada com sucesso.",
+      });
     });
   }
 
@@ -616,7 +790,25 @@ export function AssembliesManager({
               />
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-6">
+            <div className="lg:col-span-2">
+              <Label
+                htmlFor="as-mode"
+                className="mb-1 block text-[11px] font-medium text-slate-500"
+              >
+                Modalidade
+              </Label>
+              <select
+                id="as-mode"
+                name="meeting_mode"
+                defaultValue="presencial"
+                className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+              >
+                <option value="presencial">Presencial</option>
+                <option value="online">Online (Google Meet)</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-2">
               <Label
                 htmlFor="as-obs"
                 className="mb-1 block text-[11px] font-medium text-slate-500"
@@ -631,6 +823,24 @@ export function AssembliesManager({
               />
             </div>
 
+            <div className="sm:col-span-2 lg:col-span-2">
+              <Label
+                htmlFor="as-convocation-file"
+                className="mb-1 block text-[11px] font-medium text-slate-500"
+              >
+                Arquivo da Convocação (opcional)
+              </Label>
+              <input
+                id="as-convocation-file"
+                type="file"
+                accept=".pdf,.docx,image/png,image/jpeg"
+                onChange={(e) =>
+                  setCreateConvocationFile(e.target.files?.[0] ?? null)
+                }
+                className="block h-9 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 file:mr-2 file:rounded file:border-0 file:bg-orange-50 file:px-2 file:py-0.5 file:text-xs file:font-medium file:text-orange-700 hover:file:bg-orange-100"
+              />
+            </div>
+
             <div className="flex items-end lg:col-span-2">
               <Button
                 type="submit"
@@ -641,6 +851,22 @@ export function AssembliesManager({
                 <Plus className="h-4 w-4" />
                 {isPending ? "Salvando..." : "Agendar"}
               </Button>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-8">
+              <Label
+                htmlFor="as-minutes-text"
+                className="mb-1 block text-[11px] font-medium text-slate-500"
+              >
+                Texto da Ata (opcional — pode ser preenchido depois)
+              </Label>
+              <textarea
+                id="as-minutes-text"
+                name="minutes_text"
+                rows={2}
+                placeholder="Registre aqui o texto/resumo da ata (será usado futuramente na integração com a Superlógica)..."
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+              />
             </div>
           </div>
         </form>
@@ -1023,17 +1249,92 @@ export function AssembliesManager({
                         )}
                       </td>
                       <td className="px-4 py-2.5">
-                        <Badge
-                          variant={
-                            effectiveStatus === "realizada"
-                              ? "success"
-                              : effectiveStatus === "cancelada"
-                                ? "muted"
-                                : "default"
-                          }
-                        >
-                          {STATUS_LABELS[effectiveStatus]}
-                        </Badge>
+                        <div className="flex flex-col gap-1">
+                          <Badge
+                            variant={
+                              effectiveStatus === "realizada"
+                                ? "success"
+                                : effectiveStatus === "cancelada"
+                                  ? "muted"
+                                  : "default"
+                            }
+                          >
+                            {STATUS_LABELS[effectiveStatus]}
+                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {row.convocation_share_url ? (
+                              <a
+                                href={row.convocation_share_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 font-medium text-orange-600 hover:underline"
+                              >
+                                Convocação
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ) : row.convocation_path ? (
+                              <span className="text-slate-500">Convocação ok</span>
+                            ) : null}
+                            {row.minutes_share_url ? (
+                              <a
+                                href={row.minutes_share_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 font-medium text-emerald-700 hover:underline"
+                              >
+                                Ata
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ) : row.minutes_path || row.minutes_text ? (
+                              <span className="text-emerald-700">Ata preenchida</span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditConvocationFile(null);
+                                  setEditMinutesFile(null);
+                                  setEditingAssembly(row);
+                                }}
+                                className="inline-flex items-center gap-0.5 text-slate-400 hover:text-orange-600 hover:underline"
+                              >
+                                <Upload className="h-3 w-3" />
+                                Inserir ata
+                              </button>
+                            )}
+                            {row.meet_url ? (
+                              <a
+                                href={row.meet_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 font-medium text-sky-700 hover:underline"
+                              >
+                                <Video className="h-3 w-3" />
+                                Meet
+                              </a>
+                            ) : row.google_calendar_event_url ? (
+                              <a
+                                href={row.google_calendar_event_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 font-medium text-slate-600 hover:underline"
+                              >
+                                <Calendar className="h-3 w-3" />
+                                INDIC
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleSyncCalendarRow(row)}
+                                disabled={isPending}
+                                className="inline-flex items-center gap-0.5 text-slate-400 hover:text-sky-700 hover:underline"
+                                title="Criar evento na agenda INDIC do Google"
+                              >
+                                <Calendar className="h-3 w-3" />
+                                Agenda
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1">
@@ -1221,15 +1522,19 @@ export function AssembliesManager({
       {/* Modal: Editar Assembleia */}
       {editingAssembly && editingParsed && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-xl bg-white shadow-xl">
+          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Pencil className="h-4 w-4 text-orange-500" />
-                Editar Assembleia
+                Editar Assembleia, Convocação e Ata
               </div>
               <button
                 type="button"
-                onClick={() => setEditingAssembly(null)}
+                onClick={() => {
+                  setEditConvocationFile(null);
+                  setEditMinutesFile(null);
+                  setEditingAssembly(null);
+                }}
                 className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="h-4 w-4" />
@@ -1354,6 +1659,52 @@ export function AssembliesManager({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="edit-as-mode" className="text-xs">
+                    Modalidade
+                  </Label>
+                  <select
+                    id="edit-as-mode"
+                    name="meeting_mode"
+                    defaultValue={editingAssembly.meeting_mode ?? "presencial"}
+                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                  >
+                    <option value="presencial">Presencial</option>
+                    <option value="online">Online (Google Meet)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">Google Agenda (INDIC)</Label>
+                  <div className="flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs">
+                    {editingAssembly.meet_url ? (
+                      <a
+                        href={editingAssembly.meet_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline"
+                      >
+                        <Video className="h-3.5 w-3.5" />
+                        Abrir Google Meet
+                      </a>
+                    ) : editingAssembly.google_calendar_event_url ? (
+                      <a
+                        href={editingAssembly.google_calendar_event_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-slate-700 hover:underline"
+                      >
+                        <Calendar className="h-3.5 w-3.5" />
+                        Ver evento na INDIC
+                      </a>
+                    ) : (
+                      <span className="text-slate-400">Ainda não agendada</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div className="space-y-1">
                 <Label htmlFor="edit-as-obs" className="text-xs">
                   Observação (opcional)
@@ -1367,12 +1718,100 @@ export function AssembliesManager({
                 />
               </div>
 
+              <div className="space-y-1">
+                <Label htmlFor="edit-as-minutes-text" className="text-xs">
+                  Texto da Ata (para publicação futura na Superlógica)
+                </Label>
+                <textarea
+                  id="edit-as-minutes-text"
+                  name="minutes_text"
+                  rows={4}
+                  defaultValue={editingAssembly.minutes_text ?? ""}
+                  placeholder="Preencha aqui o texto completo ou resumo da ata..."
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="edit-as-convocation-file" className="flex items-center gap-1 text-xs">
+                      <FileText className="h-3.5 w-3.5 text-orange-500" />
+                      Arquivo da Convocação
+                    </Label>
+                    {editingAssembly.convocation_share_url && (
+                      <a
+                        href={editingAssembly.convocation_share_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-orange-600 hover:underline"
+                      >
+                        Abrir atual
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                  <input
+                    id="edit-as-convocation-file"
+                    type="file"
+                    accept=".pdf,.docx,image/png,image/jpeg"
+                    onChange={(e) =>
+                      setEditConvocationFile(e.target.files?.[0] ?? null)
+                    }
+                    className="block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 file:mr-2 file:rounded file:border-0 file:bg-orange-50 file:px-2 file:py-0.5 file:text-xs file:font-medium file:text-orange-700 hover:file:bg-orange-100"
+                  />
+                  {editingAssembly.convocation_path && !editConvocationFile && (
+                    <p className="truncate text-[11px] text-slate-500">
+                      Salvo em: {editingAssembly.convocation_path}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="edit-as-minutes-file" className="flex items-center gap-1 text-xs">
+                      <FileText className="h-3.5 w-3.5 text-emerald-600" />
+                      Arquivo da Ata (posterior)
+                    </Label>
+                    {editingAssembly.minutes_share_url && (
+                      <a
+                        href={editingAssembly.minutes_share_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-700 hover:underline"
+                      >
+                        Abrir atual
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                  <input
+                    id="edit-as-minutes-file"
+                    type="file"
+                    accept=".pdf,.docx,image/png,image/jpeg"
+                    onChange={(e) =>
+                      setEditMinutesFile(e.target.files?.[0] ?? null)
+                    }
+                    className="block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 file:mr-2 file:rounded file:border-0 file:bg-emerald-50 file:px-2 file:py-0.5 file:text-xs file:font-medium file:text-emerald-700 hover:file:bg-emerald-100"
+                  />
+                  {editingAssembly.minutes_path && !editMinutesFile && (
+                    <p className="truncate text-[11px] text-slate-500">
+                      Salvo em: {editingAssembly.minutes_path}
+                    </p>
+                  )}
+                </div>
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setEditingAssembly(null)}
+                  onClick={() => {
+                    setEditConvocationFile(null);
+                    setEditMinutesFile(null);
+                    setEditingAssembly(null);
+                  }}
                   disabled={isPending}
                 >
                   Cancelar

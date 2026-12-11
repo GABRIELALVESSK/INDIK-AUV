@@ -596,6 +596,15 @@ export type Database = {
           notice_deadline: string;
           status: AssemblyStatus;
           notes: string | null;
+          minutes_text: string | null;
+          convocation_path: string | null;
+          convocation_share_url: string | null;
+          minutes_path: string | null;
+          minutes_share_url: string | null;
+          meeting_mode: "presencial" | "online";
+          meet_url: string | null;
+          google_calendar_event_id: string | null;
+          google_calendar_event_url: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
@@ -610,6 +619,15 @@ export type Database = {
           notice_deadline: string;
           status?: AssemblyStatus;
           notes?: string | null;
+          minutes_text?: string | null;
+          convocation_path?: string | null;
+          convocation_share_url?: string | null;
+          minutes_path?: string | null;
+          minutes_share_url?: string | null;
+          meeting_mode?: "presencial" | "online";
+          meet_url?: string | null;
+          google_calendar_event_id?: string | null;
+          google_calendar_event_url?: string | null;
           created_by?: string | null;
         },
         {
@@ -619,6 +637,15 @@ export type Database = {
           notice_deadline?: string;
           status?: AssemblyStatus;
           notes?: string | null;
+          minutes_text?: string | null;
+          convocation_path?: string | null;
+          convocation_share_url?: string | null;
+          minutes_path?: string | null;
+          minutes_share_url?: string | null;
+          meeting_mode?: "presencial" | "online";
+          meet_url?: string | null;
+          google_calendar_event_id?: string | null;
+          google_calendar_event_url?: string | null;
           deleted_at?: string | null;
         }
       >;
@@ -721,9 +748,11 @@ export type Database = {
           created_by?: string | null;
         },
         {
+          condominium_id?: string;
           operation_type?: ShipmentOperationType;
           description?: string;
           notes?: string | null;
+          sent_on?: string;
           scheduled_time?: string | null;
           assigned_to?: string | null;
           delivered_at?: string | null;

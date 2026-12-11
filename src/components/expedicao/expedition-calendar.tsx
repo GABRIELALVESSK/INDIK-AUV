@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CheckCircle2, Trash2, User } from "lucide-react";
+import { Check, CheckCircle2, Pencil, Trash2, User } from "lucide-react";
 import type { ShipmentWithCondo } from "@/src/services/shipments.service";
 import { formatDateBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
@@ -136,6 +136,7 @@ interface ExpeditionCalendarProps {
   isPending: boolean;
   onSelectDay: (isoDate: string) => void;
   onDelete: (item: ShipmentWithCondo) => void;
+  onEdit?: (item: ShipmentWithCondo) => void;
   onManualDeliver?: (item: ShipmentWithCondo) => void;
 }
 
@@ -148,6 +149,7 @@ export function ExpeditionCalendar({
   isPending,
   onSelectDay,
   onDelete,
+  onEdit,
   onManualDeliver,
 }: ExpeditionCalendarProps) {
   const itemsByDate = new Map<string, ShipmentWithCondo[]>();
@@ -282,6 +284,19 @@ export function ExpeditionCalendar({
                           title="Dar baixa manual"
                         >
                           <Check className="h-4 w-4" />
+                        </Button>
+                      )}
+                      {onEdit && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 w-7 p-0 text-slate-400 hover:bg-orange-50 hover:text-orange-600"
+                          disabled={isPending}
+                          onClick={() => onEdit(item)}
+                          title="Editar lançamento"
+                        >
+                          <Pencil className="h-4 w-4" />
                         </Button>
                       )}
                       {canDelete && (

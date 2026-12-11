@@ -24,7 +24,7 @@ export default async function ShipmentsPage() {
     session.profile.role,
   );
   const canDelete = ["admin", "gestor"].includes(session.profile.role);
-  const canDeliver = session.profile.role === "entregador";
+  const canDeliver = ["entregador", "gestor"].includes(session.profile.role);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
@@ -33,7 +33,7 @@ export default async function ShipmentsPage() {
           Expedição e Rotas
         </h1>
         <p className="text-xs text-neutral-500">
-          {canDeliver
+          {canDeliver && !canCreate
             ? "Suas entregas e retiradas do dia com baixa offline pelo celular."
             : "Gere a Rota 1 ou Rota 2 em 1 clique ou lance tarefas avulsas para o entregador."}
         </p>

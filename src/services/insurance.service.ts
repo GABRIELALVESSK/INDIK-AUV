@@ -9,6 +9,7 @@ import {
 } from "@/src/schemas/operations.schema";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import type { ServiceResult } from "@/src/services/condominium.service";
+import { sendInsuranceAlertsForOrganization } from "@/src/services/notifications.service";
 import { logger } from "@/src/lib/logger";
 
 export type InsurancePolicyRow =
@@ -139,6 +140,12 @@ export async function createInsurancePolicy(
     return { ok: false, error: "Não foi possível cadastrar a apólice." };
   }
 
+  // Dispara alerta automático imediato se a apólice já estiver dentro da janela de vencimento
+  await sendInsuranceAlertsForOrganization({
+    organizationId: session.organization.id,
+    policyId: data.id,
+  }).catch(() => undefined);
+
   return { ok: true, data };
 }
 
@@ -228,6 +235,12 @@ export async function updateInsurancePolicy(
     logger.error("Erro ao atualizar apólice", { error: error?.message, policyId });
     return { ok: false, error: "Não foi possível atualizar a apólice." };
   }
+
+  // Dispara alerta automático imediato se a nova data entrar na janela de vencimento
+  await sendInsuranceAlertsForOrganization({
+    organizationId: session.organization.id,
+    policyId: data.id,
+  }).catch(() => undefined);
 
   return { ok: true, data };
 }

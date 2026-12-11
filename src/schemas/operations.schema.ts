@@ -100,10 +100,18 @@ export const assemblySchema = z
     assembly_date: isoDate,
     notice_deadline: isoDate,
     status: z.enum(["agendada", "convocada", "realizada", "cancelada"]),
+    meeting_mode: z.enum(["presencial", "online"]).default("presencial"),
     notes: z
       .string()
       .trim()
       .max(500)
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null)),
+    minutes_text: z
+      .string()
+      .trim()
+      .max(50000, "Texto da ata muito longo.")
       .nullable()
       .optional()
       .transform((v) => (v && v.length > 0 ? v : null)),

@@ -477,6 +477,53 @@ export async function createShipment(
   return { ok: true, data };
 }
 
+export async function updateShipment(
+  shipmentId: string,
+  rawInput: ShipmentCreateInput,
+): Promise<ServiceResult<Database["public"]["Tables"]["shipments"]["Row"]>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+  if (!DISPATCH_ROLES.has(session.profile.role)) {
+    return { ok: false, error: "Sem permissão para editar envios." };
+  }
+
+  const parsed = shipmentCreateSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados do envio inválidos.",
+    };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("shipments")
+    .update({
+      condominium_id: parsed.data.condominium_id,
+      operation_type: parsed.data.operation_type,
+      description: parsed.data.description,
+      notes: parsed.data.notes ?? null,
+      sent_on: parsed.data.sent_on,
+      scheduled_time: parsed.data.scheduled_time ?? null,
+      assigned_to: parsed.data.assigned_to ?? null,
+    })
+    .eq("id", shipmentId)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    logger.error("Erro ao editar expedição", {
+      shipmentId,
+      error: error?.message,
+    });
+    return { ok: false, error: "Não foi possível atualizar o lançamento." };
+  }
+
+  return { ok: true, data };
+}
+
 export async function confirmShipmentDelivery(
   rawInput: ShipmentDeliverInput,
 ): Promise<ServiceResult<Database["public"]["Tables"]["shipments"]["Row"]>> {

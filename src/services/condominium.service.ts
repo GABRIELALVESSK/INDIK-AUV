@@ -9,6 +9,7 @@ import {
 } from "@/src/schemas/condominium.schema";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { logger } from "@/src/lib/logger";
+import { ensureCondominiumFoldersInNextcloud } from "@/src/lib/nextcloud";
 
 export type CondominiumRow =
   Database["public"]["Tables"]["condominiums"]["Row"];
@@ -106,6 +107,12 @@ export async function createCondominium(
 
     return { ok: false, error: "Não foi possível cadastrar o condomínio." };
   }
+
+  // Provisiona a estrutura de pastas no Nextcloud sem bloquear o cadastro em caso de indisponibilidade
+  await ensureCondominiumFoldersInNextcloud({
+    organizationSlug: session.organization.slug,
+    condominiumName: data.name,
+  });
 
   return { ok: true, data };
 }

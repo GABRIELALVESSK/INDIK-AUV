@@ -13,14 +13,17 @@ import {
   Clock,
   CloudOff,
   LayoutGrid,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   Route,
   Save,
+  Search,
   Trash2,
   Truck,
   User,
+  X,
 } from "lucide-react";
 import {
   ExpeditionCalendar,
@@ -42,6 +45,7 @@ import {
   deleteShipmentAction,
   generateDailyRouteAction,
   manualDeliverShipmentAction,
+  updateShipmentAction,
 } from "@/app/(dashboard)/expedicao/actions";
 import { formatDateBR, formatDateTimeBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
@@ -79,6 +83,7 @@ export function ShipmentsManager({
 }) {
   const defaultCourierId =
     couriers.find((c) => c.role === "entregador")?.id ?? "";
+  const isCourierOnly = canDeliver && !canCreate;
   const router = useRouter();
   const [items, setItems] = useState(initialItems);
   const [routeFilter, setRouteFilter] = useState<string>("todas");
@@ -93,11 +98,15 @@ export function ShipmentsManager({
     "todas" | "pendentes" | "concluidas"
   >("todas");
 
-  // Controles do Administrador: Dia / Semana / Mês + Calendário / Blocos + Formulários recolhíveis
+  // Controles do Administrador: Dia / Semana / Mês + Calendário / Blocos / Pesquisar + Formulários recolhíveis
   const [adminPeriod, setAdminPeriod] = useState<AdminPeriod>("mes");
-  const [adminView, setAdminView] = useState<"blocos" | "calendario">(
+  const [adminView, setAdminView] = useState<"blocos" | "calendario" | "pesquisa">(
     "calendario",
   );
+  const [historySearchDesc, setHistorySearchDesc] = useState("");
+  const [historySearchNotes, setHistorySearchNotes] = useState("");
+  const [historyCondoId, setHistoryCondoId] = useState("");
+  const [historyStatus, setHistoryStatus] = useState<"todos" | "entregue" | "pendente">("todos");
   const [adminAnchorDate, setAdminAnchorDate] = useState<string>(() => {
     const hasToday = initialItems.some((i) => i.sent_on === todayDate);
     if (hasToday || initialItems.length === 0) return todayDate;
@@ -114,7 +123,44 @@ export function ShipmentsManager({
   const [receiverById, setReceiverById] = useState<Record<string, string>>({});
   const [offlineQueue, setOfflineQueue] = useState<OfflineDelivery[]>([]);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [editingShipment, setEditingShipment] = useState<ShipmentWithCondo | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  function handleUpdateShipment(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingShipment) return;
+    const fd = new FormData(e.currentTarget);
+    setFeedback(null);
+
+    startTransition(async () => {
+      const res = await updateShipmentAction(editingShipment.id, fd);
+      if (!res.ok || !res.data) {
+        setFeedback({
+          type: "error",
+          text: res.error ?? "Não foi possível atualizar o lançamento.",
+        });
+        return;
+      }
+
+      const condo = condominiums.find((c) => c.id === res.data!.condominium_id);
+      const courier = couriers.find((c) => c.id === res.data!.assigned_to);
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === editingShipment.id
+            ? {
+                ...item,
+                ...res.data!,
+                condominium_name: condo?.name ?? item.condominium_name,
+                condominium_address: condo?.address ?? item.condominium_address,
+                assigned_name: courier?.full_name ?? null,
+              }
+            : item,
+        ),
+      );
+      setEditingShipment(null);
+      setFeedback({ type: "ok", text: "Lançamento atualizado com sucesso." });
+    });
+  }
 
   useEffect(() => {
     setItems(initialItems);
@@ -134,9 +180,9 @@ export function ShipmentsManager({
   );
 
   const courierDayItems = useMemo(() => {
-    if (!canDeliver || courierShowAllDates) return items;
+    if (!isCourierOnly || courierShowAllDates) return items;
     return items.filter((i) => i.sent_on === courierDate);
-  }, [items, canDeliver, courierShowAllDates, courierDate]);
+  }, [items, isCourierOnly, courierShowAllDates, courierDate]);
 
   const courierSummary = useMemo(() => {
     const total = courierDayItems.length;
@@ -145,7 +191,7 @@ export function ShipmentsManager({
   }, [courierDayItems]);
 
   const adminPeriodItems = useMemo(() => {
-    if (canDeliver) return items;
+    if (isCourierOnly) return items;
     if (adminPeriod === "dia") {
       return items.filter((i) => i.sent_on === adminAnchorDate);
     }
@@ -155,17 +201,17 @@ export function ShipmentsManager({
     }
     const monthPrefix = adminAnchorDate.slice(0, 7);
     return items.filter((i) => i.sent_on.startsWith(monthPrefix));
-  }, [items, canDeliver, adminPeriod, adminAnchorDate]);
+  }, [items, isCourierOnly, adminPeriod, adminAnchorDate]);
 
   const filteredItems = useMemo(() => {
-    let base = canDeliver ? courierDayItems : adminPeriodItems;
+    let base = isCourierOnly ? courierDayItems : adminPeriodItems;
     if (routeFilter === "restantes") {
       base = base.filter((i) => !i.route_id);
     } else if (routeFilter !== "todas") {
       base = base.filter((i) => i.route_id === routeFilter);
     }
 
-    if (canDeliver) {
+    if (isCourierOnly) {
       if (courierStatusFilter === "pendentes") {
         base = base.filter((i) => i.status !== "entregue");
       } else if (courierStatusFilter === "concluidas") {
@@ -190,9 +236,50 @@ export function ShipmentsManager({
   }, [
     courierDayItems,
     adminPeriodItems,
-    canDeliver,
+    isCourierOnly,
     routeFilter,
     courierStatusFilter,
+  ]);
+
+  const historyItems = useMemo(() => {
+    const descQ = historySearchDesc.trim().toLowerCase();
+    const notesQ = historySearchNotes.trim().toLowerCase();
+
+    return items
+      .filter((item) => {
+        if (historyCondoId && item.condominium_id !== historyCondoId) {
+          return false;
+        }
+        if (historyStatus === "entregue" && item.status !== "entregue") {
+          return false;
+        }
+        if (historyStatus === "pendente" && item.status === "entregue") {
+          return false;
+        }
+        if (descQ) {
+          const haystack = [
+            item.description,
+            item.condominium_name,
+            item.receiver_name ?? "",
+            item.operation_type,
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!haystack.includes(descQ)) return false;
+        }
+        if (notesQ) {
+          const notesText = (item.notes ?? "").toLowerCase();
+          if (!notesText.includes(notesQ)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.sent_on.localeCompare(a.sent_on));
+  }, [
+    items,
+    historyCondoId,
+    historyStatus,
+    historySearchDesc,
+    historySearchNotes,
   ]);
 
   const syncOfflineQueue = useCallback(async () => {
@@ -565,6 +652,18 @@ export function ShipmentsManager({
                 <LayoutGrid className="h-3.5 w-3.5" />
                 Blocos
               </button>
+              <button
+                type="button"
+                onClick={() => setAdminView("pesquisa")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  adminView === "pesquisa"
+                    ? "bg-[#ea4c00] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" />
+                Pesquisar
+              </button>
             </div>
 
             {routes.length > 0 && (
@@ -887,7 +986,7 @@ export function ShipmentsManager({
         </div>
       )}
 
-      {canDeliver && (
+      {isCourierOnly && (
         <div className="rounded-xl border border-orange-200 bg-orange-50/60 p-3.5 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -974,10 +1073,10 @@ export function ShipmentsManager({
             variant={routeFilter === "todas" ? "default" : "outline"}
             onClick={() => setRouteFilter("todas")}
           >
-            Todas ({(canDeliver ? courierDayItems : adminPeriodItems).length})
+            Todas ({(isCourierOnly ? courierDayItems : adminPeriodItems).length})
           </Button>
           {routes.map((r) => {
-            const count = (canDeliver ? courierDayItems : adminPeriodItems).filter(
+            const count = (isCourierOnly ? courierDayItems : adminPeriodItems).filter(
               (i) => i.route_id === r.id,
             ).length;
             return (
@@ -1060,7 +1159,211 @@ export function ShipmentsManager({
         </Card>
       )}
 
-      {canCreate && adminView === "calendario" && routeFilter !== "restantes" ? (
+      {canCreate && adminView === "pesquisa" ? (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Search className="h-4 w-4 text-[#ea4c00]" />
+                  Pesquisar Envios e Retiradas (Todo o Histórico)
+                </CardTitle>
+                {(historySearchDesc ||
+                  historySearchNotes ||
+                  historyCondoId ||
+                  historyStatus !== "todos") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistorySearchDesc("");
+                      setHistorySearchNotes("");
+                      setHistoryCondoId("");
+                      setHistoryStatus("todos");
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#ea4c00] hover:underline"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Limpar filtros
+                  </button>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="space-y-1">
+                  <Label htmlFor="hist-desc" className="text-xs">
+                    Descrição / Documento / Recebedor
+                  </Label>
+                  <Input
+                    id="hist-desc"
+                    value={historySearchDesc}
+                    onChange={(e) => setHistorySearchDesc(e.target.value)}
+                    placeholder="Ex.: boleto, ata, malote, Maria..."
+                    className="h-9"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="hist-notes" className="text-xs">
+                    Observação
+                  </Label>
+                  <Input
+                    id="hist-notes"
+                    value={historySearchNotes}
+                    onChange={(e) => setHistorySearchNotes(e.target.value)}
+                    placeholder="Buscar nas observações..."
+                    className="h-9"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="hist-condo" className="text-xs">
+                    Condomínio
+                  </Label>
+                  <select
+                    id="hist-condo"
+                    value={historyCondoId}
+                    onChange={(e) => setHistoryCondoId(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                  >
+                    <option value="">Todos os condomínios</option>
+                    {condominiums
+                      .slice()
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="hist-status" className="text-xs">
+                    Status
+                  </Label>
+                  <select
+                    id="hist-status"
+                    value={historyStatus}
+                    onChange={(e) =>
+                      setHistoryStatus(
+                        e.target.value as "todos" | "entregue" | "pendente",
+                      )
+                    }
+                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                  >
+                    <option value="todos">Todos ({items.length})</option>
+                    <option value="entregue">Entregues / Concluídos</option>
+                    <option value="pendente">Pendentes</option>
+                  </select>
+                </div>
+              </div>
+              <p className="mt-2.5 text-xs text-slate-500">
+                Exibindo <strong>{historyItems.length}</strong> registro(s) encontrado(s) em todo o histórico.
+              </p>
+            </CardContent>
+          </Card>
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Data</th>
+                    <th className="px-4 py-2.5">Condomínio</th>
+                    <th className="px-4 py-2.5">Tipo</th>
+                    <th className="px-4 py-2.5">Descrição / Documento</th>
+                    <th className="px-4 py-2.5">Observação</th>
+                    <th className="px-4 py-2.5">Status / Baixa</th>
+                    <th className="px-4 py-2.5 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {historyItems.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-4 py-8 text-center text-sm text-slate-400"
+                      >
+                        Nenhum envio encontrado com esses filtros.
+                      </td>
+                    </tr>
+                  ) : (
+                    historyItems.map((item) => {
+                      const st = getShipmentVisualStatus(item);
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70">
+                          <td className="whitespace-nowrap px-4 py-2.5 font-medium text-slate-900">
+                            {formatDateBR(`${item.sent_on}T12:00:00Z`)}
+                            {item.scheduled_time && (
+                              <span className="ml-1.5 font-mono text-xs font-normal text-slate-500">
+                                {item.scheduled_time}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="font-medium text-slate-900">
+                              {item.condominium_name}
+                            </div>
+                            {item.route_name && (
+                              <div className="text-[11px] text-[#ea4c00]">
+                                {item.route_name}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <Badge
+                              variant={
+                                item.operation_type === "retirada"
+                                  ? "warning"
+                                  : "default"
+                              }
+                            >
+                              {item.operation_type === "retirada"
+                                ? "Retirada"
+                                : "Entrega"}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-800">
+                            {item.description}
+                          </td>
+                          <td className="px-4 py-2.5 text-xs text-slate-600">
+                            {item.notes || <span className="text-slate-300">—</span>}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {st !== "aberto" ? (
+                              <div className="space-y-0.5">
+                                <Badge variant={st === "manual" ? "warning" : "success"}>
+                                  {st === "manual" ? "Baixa manual" : "Entregue"}
+                                </Badge>
+                                {item.receiver_name && (
+                                  <div className="text-[11px] text-slate-600">
+                                    Recebido por: {item.receiver_name}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <Badge variant="default">Pendente</Badge>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setEditingShipment(item)}
+                              disabled={isPending}
+                              title="Editar lançamento"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-orange-50 hover:text-orange-600"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : canCreate && adminView === "calendario" && routeFilter !== "restantes" ? (
         <ExpeditionCalendar
           period={adminPeriod}
           anchorDate={adminAnchorDate}
@@ -1073,6 +1376,7 @@ export function ShipmentsManager({
             setAdminPeriod("dia");
           }}
           onManualDeliver={canCreate ? handleManualDeliver : undefined}
+          onEdit={canCreate ? setEditingShipment : undefined}
           onDelete={handleDelete}
         />
       ) : (
@@ -1140,6 +1444,19 @@ export function ShipmentsManager({
                         onClick={() => handleManualDeliver(item)}
                       >
                         <Check className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {canCreate && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 w-7 p-0 text-neutral-400 hover:bg-orange-50 hover:text-orange-600"
+                        title="Editar lançamento"
+                        disabled={isPending}
+                        onClick={() => setEditingShipment(item)}
+                      >
+                        <Pencil className="h-4 w-4" />
                       </Button>
                     )}
                     {canDelete && (
@@ -1238,6 +1555,154 @@ export function ShipmentsManager({
           })
         )}
       </div>
+      )}
+
+      {editingShipment && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Pencil className="h-4 w-4 text-[#ea4c00]" />
+                Editar Lançamento
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingShipment(null)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateShipment} className="space-y-3 p-5">
+              <div className="space-y-1">
+                <Label htmlFor="edit-ship-condo" className="text-xs">
+                  Condomínio
+                </Label>
+                <select
+                  id="edit-ship-condo"
+                  name="condominium_id"
+                  defaultValue={editingShipment.condominium_id}
+                  required
+                  className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                >
+                  {condominiums
+                    .slice()
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ship-type" className="text-xs">
+                    Tipo
+                  </Label>
+                  <select
+                    id="edit-ship-type"
+                    name="operation_type"
+                    defaultValue={editingShipment.operation_type}
+                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                  >
+                    <option value="entrega">Entrega</option>
+                    <option value="retirada">Retirada</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ship-date" className="text-xs">
+                    Data
+                  </Label>
+                  <Input
+                    id="edit-ship-date"
+                    name="sent_on"
+                    type="date"
+                    defaultValue={editingShipment.sent_on}
+                    className="h-9"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ship-time" className="text-xs">
+                    Horário
+                  </Label>
+                  <Input
+                    id="edit-ship-time"
+                    name="scheduled_time"
+                    type="time"
+                    defaultValue={editingShipment.scheduled_time ?? ""}
+                    className="h-9"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ship-courier" className="text-xs">
+                    Entregador
+                  </Label>
+                  <select
+                    id="edit-ship-courier"
+                    name="assigned_to"
+                    defaultValue={editingShipment.assigned_to ?? ""}
+                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                  >
+                    <option value="">Padrão</option>
+                    {couriers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.full_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="edit-ship-desc" className="text-xs">
+                  Descrição / Documento
+                </Label>
+                <Input
+                  id="edit-ship-desc"
+                  name="description"
+                  defaultValue={editingShipment.description}
+                  className="h-9"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="edit-ship-notes" className="text-xs">
+                  Observação (opcional)
+                </Label>
+                <Input
+                  id="edit-ship-notes"
+                  name="notes"
+                  defaultValue={editingShipment.notes ?? ""}
+                  placeholder="Observações do lançamento..."
+                  className="h-9"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEditingShipment(null)}
+                  disabled={isPending}
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" size="sm" disabled={isPending}>
+                  {isPending ? "Salvando..." : "Salvar Alterações"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

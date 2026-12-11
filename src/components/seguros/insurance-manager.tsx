@@ -5,6 +5,7 @@ import {
   ChevronUp,
   ExternalLink,
   History,
+  Mail,
   Pencil,
   Plus,
   Trash2,
@@ -110,6 +111,33 @@ export function InsuranceManager({
     useState<InsurancePolicyWithCondo | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  function handleSendInsuranceAlerts() {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await fetch("/api/notifications/insurance-alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setFeedback({
+          type: "error",
+          text: data.error ?? "Não foi possível enviar os avisos de seguro.",
+        });
+        return;
+      }
+      setFeedback({
+        type: "ok",
+        text: data.message ?? "Avisos de seguro verificados.",
+      });
+    });
+  }
 
   const todayIso = getTodayIsoSaoPaulo();
 
@@ -392,24 +420,36 @@ export function InsuranceManager({
           })}
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          variant={showCreateForm ? "outline" : "default"}
-          onClick={() => setShowCreateForm((prev) => !prev)}
-        >
-          {showCreateForm ? (
-            <>
-              <ChevronUp className="h-4 w-4" />
-              Ocultar Cadastro
-            </>
-          ) : (
-            <>
-              <Plus className="h-4 w-4" />
-              Nova Apólice
-            </>
-          )}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={isPending}
+            onClick={handleSendInsuranceAlerts}
+          >
+            <Mail className="h-4 w-4" />
+            {isPending ? "Enviando..." : "Enviar Avisos (E-mail)"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={showCreateForm ? "outline" : "default"}
+            onClick={() => setShowCreateForm((prev) => !prev)}
+          >
+            {showCreateForm ? (
+              <>
+                <ChevronUp className="h-4 w-4" />
+                Ocultar Cadastro
+              </>
+            ) : (
+              <>
+                <Plus className="h-4 w-4" />
+                Nova Apólice
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {showCreateForm && (
