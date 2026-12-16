@@ -1,8 +1,10 @@
+import { FileSpreadsheet } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { listCondominiums } from "@/src/services/condominium.service";
 import { listQuotaControls } from "@/src/services/operations.service";
 import { QuotasManager } from "@/src/components/cotas/quotas-manager";
+import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function QuotasPage() {
   const session = await getCurrentSessionContext();
@@ -14,15 +16,12 @@ export default async function QuotasPage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-          Controle de Cotas Mensais
-        </h1>
-        <p className="text-xs text-slate-500">
-          Cotas recebidas e pendentes por condomínio (mês de referência seguinte ao vigente).
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-[1360px] space-y-4">
+      <PageHeader
+        title="Controle de Cotas Mensais"
+        description="Cotas recebidas e pendentes por condomínio (mês de referência seguinte ao vigente)."
+        icon={FileSpreadsheet}
+      />
       {!res.ok ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           {res.error} — Execute a migration 00008 no Supabase.

@@ -2,14 +2,18 @@
 
 import { useState, useTransition } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
+  FileBarChart,
   Pencil,
   Plus,
   X,
 } from "lucide-react";
+import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { BalanceSheetRow } from "@/src/services/operations.service";
 import { saveBalanceSheetAction } from "@/app/(dashboard)/operations-actions";
@@ -129,9 +133,47 @@ export function BalanceSheetsManager({
     });
   }
 
+  const activeTotal = Math.max(0, counts.todos - counts.nao_tem);
+  const doneCount = counts.recebido + counts.enviado;
+  const donePct = activeTotal > 0 ? Math.round((doneCount / activeTotal) * 100) : 0;
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2.5 border-b border-slate-200 pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <BentoKpiGrid
+        items={[
+          {
+            label: "Total de Registros",
+            value: counts.todos,
+            hint: `${counts.nao_tem} marcados como Não tem`,
+            icon: FileBarChart,
+            tone: "slate",
+          },
+          {
+            label: "Recebidos / Enviados",
+            value: doneCount,
+            hint: `${donePct}% concluídos`,
+            icon: CheckCircle2,
+            tone: "orange",
+            progressPct: donePct,
+          },
+          {
+            label: "Pendentes",
+            value: counts.pendente,
+            hint: "Aguardando entrega/baixa",
+            icon: Clock,
+            tone: "amber",
+          },
+          {
+            label: "Atrasados",
+            value: counts.atrasado,
+            hint: counts.atrasado > 0 ? "Requer atenção" : "Nenhum em atraso",
+            icon: AlertTriangle,
+            tone: counts.atrasado > 0 ? "red" : "emerald",
+          },
+        ]}
+      />
+
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
           {(
             [
@@ -152,17 +194,17 @@ export function BalanceSheetsManager({
                   setStatusFilter(tab.key);
                   setCurrentPage(1);
                 }}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors sm:py-1.5 ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:py-1.5 ${
                   active
-                    ? "bg-orange-500 text-white shadow-sm"
-                    : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
+                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
                 }`}
               >
                 {tab.label}
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[11px] ${
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                     active
-                      ? "bg-orange-600 text-white"
+                      ? "bg-white/20 text-white"
                       : "bg-slate-100 text-slate-700"
                   }`}
                 >

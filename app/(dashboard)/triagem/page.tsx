@@ -1,3 +1,4 @@
+import { ClipboardList } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { listCondominiums } from "@/src/services/condominium.service";
@@ -13,6 +14,7 @@ import {
   isEmailTransportConfigured,
 } from "@/src/services/report.service";
 import { TriageManager } from "@/src/components/triagem/triage-manager";
+import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function TriagePage() {
   const session = await getCurrentSessionContext();
@@ -55,16 +57,13 @@ export default async function TriagePage() {
       : [];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-          Triagem de Malote
-        </h1>
-        <p className="text-xs text-slate-500">
-          Lançamento diário, envio de relatório por e-mail/PDF e consulta de
-          lançamentos.
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-[1360px] space-y-4">
+      <PageHeader
+        title="Triagem de Malote"
+        description="Lançamento diário, envio de relatório por e-mail/PDF e consulta de lançamentos."
+        icon={ClipboardList}
+        badge={`${documents.length} no lote`}
+      />
 
       {loadError && (
         <div

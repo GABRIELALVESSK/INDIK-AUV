@@ -1,3 +1,4 @@
+import { Building2 } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import {
@@ -5,6 +6,7 @@ import {
   listCondominiums,
 } from "@/src/services/condominium.service";
 import { CondominiumHub } from "@/src/components/condominios/condominium-hub";
+import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function CondominiumsPage() {
   const session = await getCurrentSessionContext();
@@ -23,16 +25,13 @@ export default async function CondominiumsPage() {
     : null;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-          Condomínios — Painel Consolidado
-        </h1>
-        <p className="text-xs text-slate-500">
-          Consulte triagem, seguros, cotas, balancetes e assembleias de cada
-          condomínio.
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-[1360px] space-y-4">
+      <PageHeader
+        title="Condomínios — Painel Consolidado"
+        description="Consulte triagem, seguros, cotas, balancetes, assembleias, síndicos e conselheiros de cada condomínio."
+        icon={Building2}
+        badge={`${condos.filter((c) => c.active).length} ativos`}
+      />
 
       {!result.ok ? (
         <div

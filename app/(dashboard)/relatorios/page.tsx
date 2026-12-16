@@ -1,7 +1,9 @@
+import { PackageCheck } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { getDailyTriageReportSummary } from "@/src/services/report.service";
 import { DailyReportView } from "@/src/components/relatorios/daily-report-view";
+import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function ReportsPage() {
   const session = await getCurrentSessionContext();
@@ -19,16 +21,12 @@ export default async function ReportsPage() {
   const res = await getDailyTriageReportSummary();
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Relatório Diário de Triagem
-        </h1>
-        <p className="text-sm text-slate-500">
-          Acompanhe os documentos recebidos no dia e dispare o resumo para os
-          gestores.
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-[1360px] space-y-4">
+      <PageHeader
+        title="Relatório Diário de Triagem"
+        description="Acompanhe os documentos recebidos no dia e dispare o resumo para os gestores."
+        icon={PackageCheck}
+      />
 
       {!res.ok || !res.data ? (
         <div

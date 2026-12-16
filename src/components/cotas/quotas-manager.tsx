@@ -2,8 +2,10 @@
 
 import { useState, useTransition } from "react";
 import {
+  Building2,
   CheckCircle2,
   ChevronUp,
+  Clock,
   Pencil,
   Plus,
   Search,
@@ -18,9 +20,11 @@ import {
 } from "@/app/(dashboard)/operations-actions";
 import { formatDateBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
+import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
+import { PaginationBar } from "@/src/components/ui/pagination-bar";
 
 type StatusFilter = "todos" | "pendente" | "recebidas";
 
@@ -71,6 +75,8 @@ export function QuotasManager({
   const [selectedMonth, setSelectedMonth] = useState(defaultTargetMonth);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
   const [searchTerm, setSearchTerm] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<5 | 10 | 15>(10);
   const [showCreateForm, setShowCreateForm] = useState(false);
 
   // Modal de edição / registro rápido de um condomínio
@@ -145,6 +151,13 @@ export function QuotasManager({
       : statusFilter === "recebidas"
         ? searchedViews.filter((v) => v.isReceived)
         : searchedViews.filter((v) => !v.isReceived);
+
+  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginated = visible.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
+  );
 
   function handleSaveNew(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -232,10 +245,41 @@ export function QuotasManager({
     });
   }
 
+  const receivedPct =
+    counts.todos > 0 ? Math.round((counts.recebidas / counts.todos) * 100) : 0;
+
   return (
     <div className="space-y-4">
+      <BentoKpiGrid
+        columns={3}
+        items={[
+          {
+            label: "Condomínios no Mês",
+            value: counts.todos,
+            hint: formatMonthLabel(selectedMonth),
+            icon: Building2,
+            tone: "slate",
+          },
+          {
+            label: "Cotas Recebidas",
+            value: counts.recebidas,
+            hint: `${receivedPct}% recebidas da gráfica`,
+            icon: CheckCircle2,
+            tone: "orange",
+            progressPct: receivedPct,
+          },
+          {
+            label: "Cotas Pendentes",
+            value: counts.pendente,
+            hint: counts.pendente === 0 ? "Mês 100% concluído" : "Aguardando recebimento",
+            icon: Clock,
+            tone: counts.pendente > 0 ? "amber" : "emerald",
+          },
+        ]}
+      />
+
       {/* Barra superior: Abas + Seletor de Mês + Botão de Cadastro */}
-      <div className="flex flex-col gap-2.5 border-b border-slate-200 pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
           {(
             [
@@ -249,18 +293,21 @@ export function QuotasManager({
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setStatusFilter(tab.key)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors sm:py-1.5 ${
+                onClick={() => {
+                  setStatusFilter(tab.key);
+                  setCurrentPage(1);
+                }}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:py-1.5 ${
                   active
-                    ? "bg-orange-500 text-white shadow-sm"
-                    : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
+                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
                 }`}
               >
                 {tab.label}
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[11px] ${
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                     active
-                      ? "bg-orange-600 text-white"
+                      ? "bg-white/20 text-white"
                       : "bg-slate-100 text-slate-700"
                   }`}
                 >
@@ -280,7 +327,10 @@ export function QuotasManager({
               type="month"
               value={selectedMonth}
               onChange={(e) => {
-                if (e.target.value) setSelectedMonth(e.target.value);
+                if (e.target.value) {
+                  setSelectedMonth(e.target.value);
+                  setCurrentPage(1);
+                }
               }}
               title="Mês de referência das cotas"
               className="h-8 w-40 text-xs"
@@ -437,7 +487,10 @@ export function QuotasManager({
         <Input
           placeholder="Filtrar condomínio..."
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
+          onChange={(e) => {
+            setSearchTerm(e.target.value);
+            setCurrentPage(1);
+          }}
           className="h-9 bg-white pl-8 text-sm"
         />
       </div>
@@ -449,7 +502,7 @@ export function QuotasManager({
             Nenhum condomínio encontrado para este filtro.
           </div>
         ) : (
-          visible.map(({ condominium, record, isReceived }) => (
+          paginated.map(({ condominium, record, isReceived }) => (
             <div
               key={condominium.id}
               className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2"
@@ -521,7 +574,7 @@ export function QuotasManager({
       </div>
 
       {/* Tabela limpa (Desktop) */}
-      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+      <div className="hidden overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
@@ -545,7 +598,7 @@ export function QuotasManager({
                   </td>
                 </tr>
               ) : (
-                visible.map(({ condominium, record, isReceived }) => (
+                paginated.map(({ condominium, record, isReceived }) => (
                   <tr key={condominium.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-2.5 font-medium text-slate-900">
                       {condominium.name}
@@ -613,6 +666,16 @@ export function QuotasManager({
           </table>
         </div>
       </div>
+
+      {visible.length > 0 && (
+        <PaginationBar
+          totalItems={visible.length}
+          currentPage={safePage}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={setPageSize}
+        />
+      )}
 
       {/* Modal rápido de registro / edição */}
       {modalTarget && (

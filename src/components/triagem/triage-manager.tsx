@@ -2,7 +2,9 @@
 
 import { useState, useTransition } from "react";
 import {
+  Building2,
   CheckCircle2,
+  DollarSign,
   Eye,
   FileText,
   FolderOpen,
@@ -18,6 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type {
   DocumentWithCondo,
@@ -426,26 +429,61 @@ export function TriageManager({
     );
   }
 
+  const uniqueCondosInBatch = new Set(documents.map((d) => d.condominium_id)).size;
+
   return (
     <div className="space-y-4">
+      <BentoKpiGrid
+        items={[
+          {
+            label: "Recebido no Lote",
+            value: formatCurrencyBRL(totalAmount),
+            hint: `Data ${formatDateBR(`${selectedDate}T12:00:00Z`)}`,
+            icon: DollarSign,
+            tone: "orange",
+          },
+          {
+            label: "Documentos no Lote",
+            value: documents.length,
+            hint: batch?.status === "fechado" ? "Lote fechado" : "Lote aberto",
+            icon: Inbox,
+            tone: batch?.status === "fechado" ? "emerald" : "amber",
+          },
+          {
+            label: "Condomínios Atendidos",
+            value: uniqueCondosInBatch,
+            hint: "Com lançamento no dia",
+            icon: Building2,
+            tone: "slate",
+          },
+          {
+            label: "Base Pesquisável",
+            value: historyItems.length,
+            hint: "Total histórico na triagem",
+            icon: Search,
+            tone: "slate",
+          },
+        ]}
+      />
+
       {/* Barra superior compacta: Abas + Ações do Lote */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActiveTab("malote")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
               activeTab === "malote"
-                ? "bg-orange-500 text-white shadow-sm"
-                : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
+                : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
             }`}
           >
             <Inbox className="h-3.5 w-3.5" />
             Malote ({formatDateBR(`${selectedDate}T12:00:00Z`)})
             <span
-              className={`rounded-full px-1.5 py-0.5 text-[11px] ${
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                 activeTab === "malote"
-                  ? "bg-orange-600 text-white"
+                  ? "bg-white/20 text-white"
                   : "bg-slate-100 text-slate-700"
               }`}
             >
@@ -459,18 +497,18 @@ export function TriageManager({
               setActiveTab("consulta");
               refreshHistory();
             }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
               activeTab === "consulta"
-                ? "bg-orange-500 text-white shadow-sm"
-                : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
+                : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
             }`}
           >
             <Search className="h-3.5 w-3.5" />
             Pesquisar
             <span
-              className={`rounded-full px-1.5 py-0.5 text-[11px] ${
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                 activeTab === "consulta"
-                  ? "bg-orange-600 text-white"
+                  ? "bg-white/20 text-white"
                   : "bg-slate-100 text-slate-700"
               }`}
             >

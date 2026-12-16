@@ -1,3 +1,4 @@
+import { Truck } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { listCondominiums } from "@/src/services/condominium.service";
@@ -8,6 +9,7 @@ import {
 } from "@/src/services/shipments.service";
 import { getTodayDateSaoPaulo } from "@/src/services/triage.service";
 import { ShipmentsManager } from "@/src/components/expedicao/shipments-manager";
+import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function ShipmentsPage() {
   const session = await getCurrentSessionContext();
@@ -27,17 +29,16 @@ export default async function ShipmentsPage() {
   const canDeliver = ["entregador", "gestor"].includes(session.profile.role);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-bold tracking-tight text-[#262626]">
-          Expedição e Rotas
-        </h1>
-        <p className="text-xs text-neutral-500">
-          {canDeliver && !canCreate
+    <div className="mx-auto w-full max-w-[1360px] space-y-4">
+      <PageHeader
+        title="Expedição e Rotas"
+        description={
+          canDeliver && !canCreate
             ? "Suas entregas e retiradas do dia com baixa offline pelo celular."
-            : "Gere a Rota 1 ou Rota 2 em 1 clique ou lance tarefas avulsas para o entregador."}
-        </p>
-      </div>
+            : "Gere a Rota 1 ou Rota 2 em 1 clique ou lance tarefas avulsas para o entregador."
+        }
+        icon={Truck}
+      />
       {!res.ok ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           {res.error} — Execute as migrations 00009, 00010 e 00011 no Supabase.

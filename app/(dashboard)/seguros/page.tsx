@@ -1,8 +1,10 @@
+import { ShieldCheck } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { listCondominiums } from "@/src/services/condominium.service";
 import { listInsurancePolicies } from "@/src/services/insurance.service";
 import { InsuranceManager } from "@/src/components/seguros/insurance-manager";
+import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function InsurancePage() {
   const session = await getCurrentSessionContext();
@@ -18,15 +20,13 @@ export default async function InsurancePage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-          Seguros e Apólices
-        </h1>
-        <p className="text-xs text-slate-500">
-          Controle de vigência, parcelas, PDF no Nextcloud e alertas automáticos.
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-[1360px] space-y-4">
+      <PageHeader
+        title="Seguros e Apólices"
+        description="Controle de vigência, parcelas, PDF no Nextcloud e alertas automáticos."
+        icon={ShieldCheck}
+        badge={policiesRes.ok ? `${policiesRes.data?.length ?? 0} apólices` : undefined}
+      />
 
       {!policiesRes.ok ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">

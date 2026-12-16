@@ -18,6 +18,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/src/components/ui/card";
+import { PaginationBar } from "@/src/components/ui/pagination-bar";
 
 interface DailyReportViewProps {
   summary: DailyReportSummary;
@@ -35,6 +36,10 @@ const STATUS_BADGE: Record<
 
 export function DailyReportView({ summary }: DailyReportViewProps) {
   const [runs, setRuns] = useState(summary.recentRuns);
+  const [itemsPage, setItemsPage] = useState(1);
+  const [itemsPageSize, setItemsPageSize] = useState<5 | 10 | 15>(10);
+  const [runsPage, setRunsPage] = useState(1);
+  const [runsPageSize, setRunsPageSize] = useState<5 | 10 | 15>(5);
   const [feedback, setFeedback] = useState<{
     type: "ok" | "error";
     text: string;
@@ -98,6 +103,23 @@ export function DailyReportView({ summary }: DailyReportViewProps) {
       }
     });
   }
+
+  const itemsTotalPages = Math.max(
+    1,
+    Math.ceil(summary.items.length / itemsPageSize),
+  );
+  const safeItemsPage = Math.min(itemsPage, itemsTotalPages);
+  const paginatedItems = summary.items.slice(
+    (safeItemsPage - 1) * itemsPageSize,
+    safeItemsPage * itemsPageSize,
+  );
+
+  const runsTotalPages = Math.max(1, Math.ceil(runs.length / runsPageSize));
+  const safeRunsPage = Math.min(runsPage, runsTotalPages);
+  const paginatedRuns = runs.slice(
+    (safeRunsPage - 1) * runsPageSize,
+    safeRunsPage * runsPageSize,
+  );
 
   return (
     <div className="space-y-6">
@@ -169,7 +191,7 @@ export function DailyReportView({ summary }: DailyReportViewProps) {
                     </td>
                   </tr>
                 ) : (
-                  summary.items.map((item, idx) => (
+                  paginatedItems.map((item, idx) => (
                     <tr key={`${item.condominiumName}-${idx}`}>
                       <td className="px-4 py-3 font-medium text-slate-900">
                         {item.condominiumName}
@@ -207,6 +229,16 @@ export function DailyReportView({ summary }: DailyReportViewProps) {
         </CardContent>
       </Card>
 
+      {summary.items.length > 0 && (
+        <PaginationBar
+          totalItems={summary.items.length}
+          currentPage={safeItemsPage}
+          pageSize={itemsPageSize}
+          onPageChange={setItemsPage}
+          onPageSizeChange={setItemsPageSize}
+        />
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -238,7 +270,7 @@ export function DailyReportView({ summary }: DailyReportViewProps) {
                     </td>
                   </tr>
                 ) : (
-                  runs.map((run) => {
+                  paginatedRuns.map((run) => {
                     const badge = STATUS_BADGE[run.status] ?? {
                       label: run.status,
                       variant: "default" as const,
@@ -270,6 +302,16 @@ export function DailyReportView({ summary }: DailyReportViewProps) {
           </div>
         </CardContent>
       </Card>
+
+      {runs.length > 0 && (
+        <PaginationBar
+          totalItems={runs.length}
+          currentPage={safeRunsPage}
+          pageSize={runsPageSize}
+          onPageChange={setRunsPage}
+          onPageSizeChange={setRunsPageSize}
+        />
+      )}
     </div>
   );
 }
