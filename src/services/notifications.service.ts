@@ -1,8 +1,27 @@
 import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
+import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 import { createSmtpTransporter } from "@/src/lib/mailer";
-import { getTodayDateSaoPaulo } from "@/src/services/triage.service";
 import { formatDateBR } from "@/src/lib/format";
 import { logger } from "@/src/lib/logger";
+import type { AppRole, Database } from "@/src/lib/database.types";
+import {
+  DEFAULT_MILESTONES,
+  getTodayIsoSaoPaulo,
+  groupAlertsByRecipient,
+  resolveAssemblyNoticeAlerts,
+  resolveDigitalCertificateAlerts,
+  resolveInsuranceAlerts,
+  resolveNextAgoAlerts,
+  resolveSindicoMandateAlerts,
+  type AlertAssemblyInput,
+  type AlertCondoInput,
+  type AlertPolicyInput,
+  type ResolvedAlertItem,
+  type UnifiedAlertType,
+} from "@/src/lib/alerts-resolver";
+
+export type AlertDispatchRow =
+  Database["public"]["Tables"]["alert_dispatches"]["Row"];
 
 export interface InsuranceAlertSendResult {
   ok: boolean;
@@ -12,11 +31,31 @@ export interface InsuranceAlertSendResult {
   error?: string;
 }
 
-function diffDaysIso(targetIso: string, todayIso: string): number {
-  const targetMs = Date.parse(`${targetIso}T12:00:00Z`);
-  const todayMs = Date.parse(`${todayIso}T12:00:00Z`);
-  return Math.round((targetMs - todayMs) / 86400000);
+export interface UnifiedAlertSendResult {
+  ok: boolean;
+  sentCount: number;
+  skippedCount: number;
+  failedCount: number;
+  backfilledCount?: number;
+  recipients: string[];
+  digitalCertificateStub: { status: "stub"; reason: string };
+  message: string;
+  error?: string;
 }
+
+const DEFAULT_ROLE_BY_TYPE: Record<UnifiedAlertType, AppRole> = {
+  insurance_due: "seguros",
+  sindico_mandate: "gestor",
+  assembly_notice: "operador",
+  ago_expected: "gestor",
+};
+
+const TYPE_HEADING: Record<UnifiedAlertType, string> = {
+  insurance_due: "Apólices de Seguro",
+  sindico_mandate: "Mandatos de Síndico",
+  assembly_notice: "Prazos de Edital de Assembleia",
+  ago_expected: "Próxima AGO Esperada (12 meses)",
+};
 
 function escapeHtml(value: string): string {
   return value
@@ -26,27 +65,122 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export async function sendInsuranceAlertsForOrganization(params: {
-  organizationId: string;
-  policyId?: string;
-  customEmail?: string;
-  exactMilestonesOnly?: boolean;
-}): Promise<InsuranceAlertSendResult> {
-  const smtp = createSmtpTransporter();
-  if (!smtp) {
-    return {
-      ok: false,
-      count: 0,
-      recipients: [],
-      message: "Envio de e-mail não configurado.",
-      error:
-        "Envio de e-mail não configurado (GMAIL_USER / GMAIL_APP_PASSWORD ou SMTP).",
-    };
+function cleanCondoName(raw: string | null | undefined): string {
+  if (!raw) return "Condomínio";
+  const withoutCode = raw
+    .replace(/\s*-\s*\[\s*\d+\s*\]\s*/g, "")
+    .replace(/\s*\[\s*\d+\s*\]\s*/g, "")
+    .replace(/\s*-\d{4,6}$/g, "")
+    .trim();
+  return withoutCode || raw;
+}
+
+function formatDaysLabel(daysLeft: number): string {
+  if (daysLeft < 0) return `Vencido há ${Math.abs(daysLeft)}d`;
+  if (daysLeft === 0) return "Vence hoje";
+  return `Faltam ${daysLeft}d`;
+}
+
+function resolveMilestonesOrDefault(
+  ruleDays: number[] | null | undefined,
+  type: UnifiedAlertType,
+): number[] {
+  return ruleDays && ruleDays.length > 0 ? ruleDays : DEFAULT_MILESTONES[type];
+}
+
+function buildConsolidatedHtml(params: {
+  orgName: string;
+  todayIso: string;
+  items: ResolvedAlertItem[];
+}): string {
+  const grouped = new Map<UnifiedAlertType, ResolvedAlertItem[]>();
+  for (const item of params.items) {
+    const arr = grouped.get(item.alertType) ?? [];
+    arr.push(item);
+    grouped.set(item.alertType, arr);
   }
 
-  const admin = createSupabaseAdminClient();
+  const sections = Array.from(grouped.entries())
+    .map(([type, list]) => {
+      const rows = list
+        .map(
+          (item) => `
+            <tr>
+              <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-weight:600;color:#0f172a;">${escapeHtml(item.condominiumName)}</td>
+              <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#475569;">${escapeHtml(item.detail)}</td>
+              <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#475569;">${formatDateBR(item.targetDate)}</td>
+              <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-weight:700;color:${
+                item.daysLeft < 0 ? "#dc2626" : "#ea4c00"
+              };">${formatDaysLabel(item.daysLeft)}</td>
+            </tr>`,
+        )
+        .join("");
 
-  const [{ data: org }, { data: rule }] = await Promise.all([
+      return `
+        <h3 style="margin:20px 0 8px 0;font-size:14px;color:#0f172a;">${escapeHtml(TYPE_HEADING[type])} (${list.length})</h3>
+        <table style="border-collapse:collapse;width:100%;font-size:13px;">
+          <thead>
+            <tr style="background:#f8fafc;text-align:left;">
+              <th style="padding:8px 12px;border-bottom:1px solid #cbd5e1;">Condomínio</th>
+              <th style="padding:8px 12px;border-bottom:1px solid #cbd5e1;">Detalhe</th>
+              <th style="padding:8px 12px;border-bottom:1px solid #cbd5e1;">Data Alvo</th>
+              <th style="padding:8px 12px;border-bottom:1px solid #cbd5e1;">Prazo</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+    })
+    .join("");
+
+  return `
+    <div style="font-family:Arial,sans-serif;color:#0f172a;max-width:740px;">
+      <h2 style="margin:0 0 6px 0;color:#ea4c00;">INDIk · Alertas Operacionais Consolidados (${formatDateBR(params.todayIso)})</h2>
+      <p style="margin:0 0 12px 0;font-size:13px;color:#475569;">
+        Organização: <strong>${escapeHtml(params.orgName)}</strong> · ${params.items.length} alerta(s) ativo(s) hoje.
+      </p>
+      ${sections}
+    </div>
+  `;
+}
+
+export async function listRecentAlertDispatches(): Promise<AlertDispatchRow[]> {
+  const supabase = await createSupabaseServerClient();
+  const { data } = await supabase
+    .from("alert_dispatches")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(20);
+  return data ?? [];
+}
+
+/**
+ * Motor unificado de alertas (Seguros, Mandatos de Síndico, Prazo de Edital, Próxima AGO + stub Certificado Digital).
+ * - Reserva cada disparo atomicamente via `reserve_alert_dispatch` (INSERT ... ON CONFLICT DO UPDATE).
+ * - Deduplica por ciclo (organization_id, alert_type, entity_id, due_date, milestone_days).
+ * - Envia UM e-mail consolidado por destinatário.
+ * - Modo `backfill: true`: registra marcos já atingidos como 'sent' sem enviar e-mail.
+ */
+export async function sendUnifiedAlertsForOrganization(params: {
+  organizationId: string;
+  customEmail?: string;
+  onlyTypes?: UnifiedAlertType[];
+  backfill?: boolean;
+  todayIsoOverride?: string;
+}): Promise<UnifiedAlertSendResult> {
+  const admin = createSupabaseAdminClient();
+  const todayIso = params.todayIsoOverride ?? getTodayIsoSaoPaulo();
+  const digitalCertStub = resolveDigitalCertificateAlerts();
+  const mode = params.backfill ? "backfill" : "dispatch";
+
+  const [
+    { data: org },
+    { data: rules },
+    { data: condosRaw },
+    { data: policiesRaw },
+    { data: assembliesRaw },
+    { data: profilesRaw },
+  ] = await Promise.all([
     admin
       .from("organizations")
       .select("name")
@@ -54,80 +188,227 @@ export async function sendInsuranceAlertsForOrganization(params: {
       .maybeSingle(),
     admin
       .from("notification_rules")
-      .select("days_before, target_role, active")
+      .select("event_type, days_before, target_role, active")
       .eq("organization_id", params.organizationId)
-      .eq("event_type", "insurance_due")
-      .is("deleted_at", null)
-      .maybeSingle(),
+      .is("deleted_at", null),
+    admin
+      .from("condominiums")
+      .select(
+        "id, name, active, notice_days, notice_days_confirmed, sindico_name, sindico_term_end",
+      )
+      .eq("organization_id", params.organizationId)
+      .is("deleted_at", null),
+    admin
+      .from("insurance_policies")
+      .select(
+        "id, condominium_id, insurer, policy_number, end_date, condominiums(name, active)",
+      )
+      .eq("organization_id", params.organizationId)
+      .is("deleted_at", null),
+    admin
+      .from("assemblies")
+      .select(
+        "id, condominium_id, type, assembly_date, notice_deadline, status, condominiums(name)",
+      )
+      .eq("organization_id", params.organizationId)
+      .is("deleted_at", null),
+    admin
+      .from("profiles")
+      .select("email, role, active")
+      .eq("organization_id", params.organizationId)
+      .eq("active", true)
+      .is("deleted_at", null),
   ]);
 
-  if (rule && rule.active === false) {
-    return {
-      ok: false,
-      count: 0,
-      recipients: [],
-      message: "A regra de avisos de seguro está inativa.",
-      error: "A regra de avisos de seguro está inativa.",
-    };
-  }
+  const ruleMap = new Map(
+    (rules ?? []).map((r) => [r.event_type as UnifiedAlertType, r]),
+  );
 
-  let policyQuery = admin
-    .from("insurance_policies")
-    .select("id, insurer, policy_number, end_date, condominiums(name)")
-    .eq("organization_id", params.organizationId)
-    .is("deleted_at", null)
-    .order("end_date", { ascending: true });
+  const condos: AlertCondoInput[] = (condosRaw ?? []).map((c) => ({
+    id: c.id,
+    name: cleanCondoName(c.name),
+    active: c.active,
+    noticeDays: c.notice_days ?? 10,
+    noticeDaysConfirmed: Boolean(c.notice_days_confirmed),
+    sindicoName: c.sindico_name,
+    sindicoTermEnd: c.sindico_term_end,
+  }));
+  const condosById = new Map(condos.map((c) => [c.id, c]));
 
-  if (params.policyId) {
-    policyQuery = policyQuery.eq("id", params.policyId);
-  }
-
-  const { data: policies, error: polErr } = await policyQuery;
-  if (polErr) {
-    return {
-      ok: false,
-      count: 0,
-      recipients: [],
-      message: "Erro ao consultar apólices de seguro.",
-      error: "Erro ao consultar apólices de seguro.",
-    };
-  }
-
-  const daysBefore =
-    rule?.days_before && rule.days_before.length > 0
-      ? rule.days_before
-      : [60, 30, 15];
-  const maxDays = Math.max(...daysBefore);
-  const milestoneSet = new Set(daysBefore);
-  const todayIso = getTodayDateSaoPaulo();
-
-  const expiring = (policies ?? [])
-    .map((p) => {
-      const daysLeft = diffDaysIso(p.end_date, todayIso);
-      const condoName =
-        (p.condominiums as unknown as { name: string } | null)?.name ??
-        "Condomínio";
-      return {
-        id: p.id,
-        condoName,
-        insurer: p.insurer,
-        policyNumber: p.policy_number,
-        endDate: p.end_date,
-        daysLeft,
-      };
+  const policies: AlertPolicyInput[] = (policiesRaw ?? [])
+    .filter((p) => {
+      const c = p.condominiums as unknown as { active?: boolean } | null;
+      return c ? c.active !== false : true;
     })
-    .filter((p) =>
-      params.exactMilestonesOnly
-        ? milestoneSet.has(p.daysLeft) || p.daysLeft === 0
-        : p.daysLeft <= maxDays,
-    );
+    .map((p) => ({
+      id: p.id,
+      condominiumId: p.condominium_id,
+      condominiumName: cleanCondoName(
+        (p.condominiums as unknown as { name: string } | null)?.name,
+      ),
+      insurer: p.insurer,
+      policyNumber: p.policy_number,
+      endDate: p.end_date,
+    }));
 
-  if (expiring.length === 0) {
+  const assemblies: AlertAssemblyInput[] = (assembliesRaw ?? []).map((a) => ({
+    id: a.id,
+    condominiumId: a.condominium_id,
+    condominiumName: cleanCondoName(
+      (a.condominiums as unknown as { name: string } | null)?.name,
+    ),
+    type: a.type,
+    assemblyDate: a.assembly_date,
+    noticeDeadline: a.notice_deadline,
+    status: a.status,
+  }));
+
+  const enabledType = (t: UnifiedAlertType): boolean => {
+    if (params.onlyTypes && !params.onlyTypes.includes(t)) return false;
+    const rule = ruleMap.get(t);
+    return rule ? rule.active !== false : true;
+  };
+
+  const allTriggered: ResolvedAlertItem[] = [];
+
+  if (enabledType("insurance_due")) {
+    const r = ruleMap.get("insurance_due");
+    allTriggered.push(
+      ...resolveInsuranceAlerts({
+        policies,
+        todayIso,
+        milestones: resolveMilestonesOrDefault(r?.days_before, "insurance_due"),
+        mode,
+      }),
+    );
+  }
+
+  if (enabledType("sindico_mandate")) {
+    const r = ruleMap.get("sindico_mandate");
+    allTriggered.push(
+      ...resolveSindicoMandateAlerts({
+        condos,
+        todayIso,
+        milestones: resolveMilestonesOrDefault(
+          r?.days_before,
+          "sindico_mandate",
+        ),
+        mode,
+      }),
+    );
+  }
+
+  if (enabledType("assembly_notice")) {
+    const r = ruleMap.get("assembly_notice");
+    allTriggered.push(
+      ...resolveAssemblyNoticeAlerts({
+        assemblies,
+        condosById,
+        todayIso,
+        milestones: resolveMilestonesOrDefault(
+          r?.days_before,
+          "assembly_notice",
+        ),
+        mode,
+      }),
+    );
+  }
+
+  if (enabledType("ago_expected")) {
+    const r = ruleMap.get("ago_expected");
+    allTriggered.push(
+      ...resolveNextAgoAlerts({
+        condos,
+        assemblies,
+        todayIso,
+        milestones: resolveMilestonesOrDefault(r?.days_before, "ago_expected"),
+        mode,
+      }),
+    );
+  }
+
+  // Modo Backfill: registra marcos históricos fora da janela como 'skipped' (error_message='backfill') sem disparar e-mails
+  if (params.backfill) {
+    if (allTriggered.length === 0) {
+      return {
+        ok: true,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        backfilledCount: 0,
+        recipients: [],
+        digitalCertificateStub: {
+          status: digitalCertStub.status,
+          reason: digitalCertStub.reason,
+        },
+        message: "Nenhum marco histórico fora da janela de tolerância para backfill.",
+      };
+    }
+
+    const rows = allTriggered.map((item) => ({
+      organization_id: params.organizationId,
+      alert_type: item.alertType,
+      entity_id: item.entityId,
+      due_date: item.dueDate,
+      dispatch_date: todayIso,
+      milestone_days: item.milestoneDays,
+      recipients: [] as string[],
+      fallback_used: false,
+      status: "skipped" as const,
+      error_message: "backfill",
+    }));
+
+    const { error: backfillError } = await admin
+      .from("alert_dispatches")
+      .upsert(rows, {
+        onConflict: "organization_id,alert_type,entity_id,due_date,milestone_days",
+        ignoreDuplicates: true,
+      });
+
+    if (backfillError) {
+      return {
+        ok: false,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: rows.length,
+        backfilledCount: 0,
+        recipients: [],
+        digitalCertificateStub: {
+          status: digitalCertStub.status,
+          reason: digitalCertStub.reason,
+        },
+        message: "Erro ao executar backfill de alertas.",
+        error: backfillError.message,
+      };
+    }
+
     return {
       ok: true,
-      count: 0,
+      sentCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      backfilledCount: rows.length,
       recipients: [],
-      message: `Nenhuma apólice vencida ou vencendo nos próximos ${maxDays} dias.`,
+      digitalCertificateStub: {
+        status: digitalCertStub.status,
+        reason: digitalCertStub.reason,
+      },
+      message: `Backfill concluído: ${rows.length} marco(s) fora da janela marcado(s) como 'skipped'.`,
+    };
+  }
+
+  if (allTriggered.length === 0) {
+    return {
+      ok: true,
+      sentCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      recipients: [],
+      digitalCertificateStub: {
+        status: digitalCertStub.status,
+        reason: digitalCertStub.reason,
+      },
+      message: "Nenhum alerta elegível dentro da janela de tolerância hoje.",
     };
   }
 
@@ -138,119 +419,242 @@ export async function sendInsuranceAlertsForOrganization(params: {
         .filter(Boolean)
     : [];
 
-  let targetEmails = customEmails;
+  const profiles = profilesRaw ?? [];
+  const fallbackEmails = Array.from(
+    new Set(
+      profiles
+        .filter((p) => p.role === "gestor" || p.role === "admin")
+        .map((p) => p.email)
+        .filter(Boolean),
+    ),
+  );
 
-  if (targetEmails.length === 0) {
-    const targetRole = rule?.target_role ?? "seguros";
-    const { data: roleProfiles } = await admin
-      .from("profiles")
-      .select("email")
-      .eq("organization_id", params.organizationId)
-      .eq("role", targetRole)
-      .eq("active", true)
-      .is("deleted_at", null);
+  const reservedEntries: Array<{
+    dispatchId: string;
+    item: ResolvedAlertItem;
+    recipients: string[];
+    fallbackUsed: boolean;
+  }> = [];
 
-    targetEmails = Array.from(
-      new Set((roleProfiles ?? []).map((p) => p.email).filter(Boolean)),
+  let skippedCount = 0;
+  let failedCount = 0;
+
+  for (const item of allTriggered) {
+    let recipients = customEmails;
+    let fallbackUsed = false;
+
+    if (recipients.length === 0) {
+      const targetRole =
+        ruleMap.get(item.alertType)?.target_role ??
+        DEFAULT_ROLE_BY_TYPE[item.alertType];
+      recipients = Array.from(
+        new Set(
+          profiles
+            .filter((p) => p.role === targetRole)
+            .map((p) => p.email)
+            .filter(Boolean),
+        ),
+      );
+      if (recipients.length === 0) {
+        recipients = fallbackEmails;
+        fallbackUsed = recipients.length > 0;
+      }
+    }
+
+    // Reserva atômica no PostgreSQL antes de qualquer envio SMTP
+    const { data: reservedId, error: reserveErr } = await admin.rpc(
+      "reserve_alert_dispatch",
+      {
+        p_organization_id: params.organizationId,
+        p_alert_type: item.alertType,
+        p_entity_id: item.entityId,
+        p_due_date: item.dueDate,
+        p_dispatch_date: todayIso,
+        p_milestone_days: item.milestoneDays,
+        p_recipients: recipients,
+        p_fallback_used: fallbackUsed,
+      },
     );
 
-    if (targetEmails.length === 0) {
-      const { data: fallbackProfiles } = await admin
-        .from("profiles")
-        .select("email")
-        .eq("organization_id", params.organizationId)
-        .in("role", ["admin", "gestor"])
-        .eq("active", true)
-        .is("deleted_at", null);
-      targetEmails = Array.from(
-        new Set((fallbackProfiles ?? []).map((p) => p.email).filter(Boolean)),
-      );
+    if (reserveErr) {
+      failedCount += 1;
+      logger.error("Erro ao reservar disparo de alerta", {
+        organizationId: params.organizationId,
+        alertType: item.alertType,
+        entityId: item.entityId,
+        error: reserveErr.message,
+      });
+      continue;
+    }
+
+    if (!reservedId) {
+      skippedCount += 1;
+      continue;
+    }
+
+    if (recipients.length === 0) {
+      failedCount += 1;
+      await admin
+        .from("alert_dispatches")
+        .update({
+          status: "failed",
+          error_message:
+            "Nenhum destinatário ativo com e-mail encontrado (nem na regra nem no fallback gestor/admin).",
+        })
+        .eq("id", reservedId);
+      continue;
+    }
+
+    reservedEntries.push({
+      dispatchId: reservedId,
+      item,
+      recipients,
+      fallbackUsed,
+    });
+  }
+
+  if (reservedEntries.length === 0) {
+    return {
+      ok: failedCount === 0,
+      sentCount: 0,
+      skippedCount,
+      failedCount,
+      recipients: [],
+      digitalCertificateStub: {
+        status: digitalCertStub.status,
+        reason: digitalCertStub.reason,
+      },
+      message:
+        failedCount > 0
+          ? `${failedCount} alerta(s) falharam por falta de destinatários.`
+          : `${skippedCount} alerta(s) já haviam sido enviados ou reservados.`,
+      error:
+        failedCount > 0
+          ? "Nenhum destinatário ativo com e-mail encontrado para os alertas."
+          : undefined,
+    };
+  }
+
+  const smtp = createSmtpTransporter();
+  if (!smtp) {
+    for (const entry of reservedEntries) {
+      failedCount += 1;
+      await admin
+        .from("alert_dispatches")
+        .update({
+          status: "failed",
+          error_message:
+            "Envio de e-mail não configurado (GMAIL_USER / GMAIL_APP_PASSWORD ou SMTP).",
+        })
+        .eq("id", entry.dispatchId);
+    }
+    return {
+      ok: false,
+      sentCount: 0,
+      skippedCount,
+      failedCount,
+      recipients: [],
+      digitalCertificateStub: {
+        status: digitalCertStub.status,
+        reason: digitalCertStub.reason,
+      },
+      message: "Envio de e-mail não configurado.",
+      error:
+        "Envio de e-mail não configurado (GMAIL_USER / GMAIL_APP_PASSWORD ou SMTP).",
+    };
+  }
+
+  // Envia UM e-mail consolidado por destinatário
+  const consolidatedBatches = groupAlertsByRecipient(
+    reservedEntries.map((e) => ({ item: e.item, recipients: e.recipients })),
+  );
+  const orgName = org?.name ?? "INDIk Gestão Condominial";
+  const fromAddress = smtp.from;
+
+  const sentToEmail = new Set<string>();
+  const emailErrors = new Map<string, string>();
+
+  for (const batch of consolidatedBatches) {
+    try {
+      await smtp.transporter.sendMail({
+        from: fromAddress,
+        to: batch.recipientEmail,
+        subject: `[INDIk] ${batch.items.length} alerta(s) operacional(is) · ${formatDateBR(todayIso)}`,
+        html: buildConsolidatedHtml({
+          orgName,
+          todayIso,
+          items: batch.items,
+        }),
+      });
+      sentToEmail.add(batch.recipientEmail);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro ao enviar SMTP.";
+      emailErrors.set(batch.recipientEmail, msg);
+      logger.error("Erro ao enviar e-mail consolidado de alertas", {
+        organizationId: params.organizationId,
+        recipient: batch.recipientEmail,
+        error: msg,
+      });
     }
   }
 
-  if (targetEmails.length === 0) {
-    return {
-      ok: false,
-      count: 0,
-      recipients: [],
-      message: "Nenhum destinatário ativo encontrado para a regra de seguros.",
-      error:
-        "Nenhum destinatário ativo encontrado para a regra de seguros. Informe um e-mail ou cadastre um usuário com o perfil da regra.",
-    };
-  }
-
-  const rowsHtml = expiring
-    .map((p) => {
-      const statusLabel =
-        p.daysLeft < 0
-          ? `<span style="color:#b91c1c;font-weight:600">Vencida há ${Math.abs(p.daysLeft)} dia(s)</span>`
-          : p.daysLeft === 0
-            ? `<span style="color:#b91c1c;font-weight:600">Vence hoje</span>`
-            : `<span style="color:#c2410c;font-weight:600">Vence em ${p.daysLeft} dia(s)</span>`;
-
-      return `
-        <tr>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0">${escapeHtml(p.condoName)}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0">${escapeHtml(p.insurer)}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0">${escapeHtml(p.policyNumber)}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0">${formatDateBR(`${p.endDate}T12:00:00Z`)}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0">${statusLabel}</td>
-        </tr>
-      `;
-    })
-    .join("");
-
-  const orgName = org?.name ?? "Indik Gestão";
-  const subject = `[Avisos de Seguros] ${expiring.length} apólice(s) vencendo ou vencida(s) — ${orgName}`;
-  const html = `
-    <div style="font-family:Arial,sans-serif;color:#0f172a;max-width:720px;margin:0 auto">
-      <h2 style="margin-bottom:4px">Avisos de Vencimento de Seguros</h2>
-      <p style="color:#475569;font-size:13px;margin-top:0">
-        Janela configurada: até <strong>${maxDays} dias</strong> antes do vencimento (${formatDateBR(`${todayIso}T12:00:00Z`)}).
-      </p>
-      <table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:12px">
-        <thead>
-          <tr style="background:#f8fafc;text-align:left">
-            <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1">Condomínio</th>
-            <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1">Seguradora</th>
-            <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1">Apólice</th>
-            <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1">Vencimento</th>
-            <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1">Situação</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rowsHtml}
-        </tbody>
-      </table>
-    </div>
-  `;
-
-  try {
-    await smtp.transporter.sendMail({
-      from: smtp.from,
-      to: targetEmails.join(", "),
-      subject,
-      html,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    logger.error("Falha ao enviar aviso de seguros por e-mail", {
-      error: message,
-      targetEmails,
-    });
-    return {
-      ok: false,
-      count: 0,
-      recipients: [],
-      message: `Falha ao enviar e-mail: ${message}`,
-      error: `Falha ao enviar e-mail: ${message}`,
-    };
+  let sentCount = 0;
+  for (const entry of reservedEntries) {
+    const anySent = entry.recipients.some((r) => sentToEmail.has(r));
+    if (anySent) {
+      sentCount += 1;
+      await admin
+        .from("alert_dispatches")
+        .update({ status: "sent", error_message: null })
+        .eq("id", entry.dispatchId);
+    } else {
+      failedCount += 1;
+      const errDetail =
+        emailErrors.get(entry.recipients[0]) ?? "Falha no envio SMTP.";
+      await admin
+        .from("alert_dispatches")
+        .update({ status: "failed", error_message: errDetail })
+        .eq("id", entry.dispatchId);
+    }
   }
 
   return {
-    ok: true,
-    count: expiring.length,
-    recipients: targetEmails,
-    message: `E-mail enviado para ${targetEmails.join(", ")} com ${expiring.length} apólice(s).`,
+    ok: failedCount === 0,
+    sentCount,
+    skippedCount,
+    failedCount,
+    recipients: Array.from(sentToEmail),
+    digitalCertificateStub: {
+      status: digitalCertStub.status,
+      reason: digitalCertStub.reason,
+    },
+    message: `${sentCount} alerta(s) consolidado(s) enviado(s) para ${sentToEmail.size} destinatário(s).`,
+    error:
+      failedCount > 0
+        ? `${failedCount} alerta(s) falharam durante o envio.`
+        : undefined,
+  };
+}
+
+/**
+ * Compatibilidade preservada para disparo manual de Seguros.
+ */
+export async function sendInsuranceAlertsForOrganization(params: {
+  organizationId: string;
+  policyId?: string;
+  customEmail?: string;
+}): Promise<InsuranceAlertSendResult> {
+  const res = await sendUnifiedAlertsForOrganization({
+    organizationId: params.organizationId,
+    customEmail: params.customEmail,
+    onlyTypes: ["insurance_due"],
+  });
+
+  return {
+    ok: res.ok,
+    count: res.sentCount,
+    recipients: res.recipients,
+    message: res.message,
+    error: res.error,
   };
 }

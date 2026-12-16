@@ -52,7 +52,7 @@ interface CondominiumsManagerProps {
 }
 
 type SortBy = "name" | "code";
-type MandateFilter = "all" | "expired" | "expiring" | "missing";
+type MandateFilter = "all" | "expired" | "expiring" | "missing" | "unconfirmed_notice";
 type ModalTab = "geral" | "sindico";
 type DossierTab =
   | "triagem"
@@ -187,6 +187,8 @@ export function CondominiumsManager({
         }
       } else if (mandateFilter === "missing") {
         if (!item.active || item.sindico_name) return false;
+      } else if (mandateFilter === "unconfirmed_notice") {
+        if (!item.active || item.notice_days_confirmed) return false;
       }
 
       if (!q) return true;
@@ -479,6 +481,10 @@ export function CondominiumsManager({
                   key: "missing",
                   label: `Sem síndico (${mandateSummary.missing})`,
                 },
+                {
+                  key: "unconfirmed_notice",
+                  label: `Edital provisório (${items.filter((i) => i.active && !i.notice_days_confirmed).length})`,
+                },
               ] as const
             ).map((pill) => (
               <button
@@ -733,6 +739,20 @@ export function CondominiumsManager({
                               </button>
                               <div className="mt-0.5 text-[11px] text-slate-500">
                                 Gestor: {toStandardText(row.manager_name ?? "Caroline Nunes")}
+                              </div>
+                              <div className="mt-1">
+                                <Badge
+                                  variant={
+                                    row.notice_days_confirmed
+                                      ? "muted"
+                                      : "warning"
+                                  }
+                                >
+                                  Edital: {row.notice_days ?? 10}d
+                                  {row.notice_days_confirmed
+                                    ? ""
+                                    : " (Provisório)"}
+                                </Badge>
                               </div>
                             </div>
                           </div>
@@ -1481,6 +1501,39 @@ export function CondominiumsManager({
                   >
                     <option value="true">Ativo</option>
                     <option value="false">Inativo</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid gap-4 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="notice_days">
+                    Prazo do Edital da Convenção (dias)
+                  </Label>
+                  <Input
+                    id="notice_days"
+                    name="notice_days"
+                    type="number"
+                    min={1}
+                    max={90}
+                    defaultValue={editing?.notice_days ?? 10}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="notice_days_confirmed">
+                    Confirmação pela Convenção
+                  </Label>
+                  <select
+                    id="notice_days_confirmed"
+                    name="notice_days_confirmed"
+                    defaultValue={
+                      editing?.notice_days_confirmed ? "true" : "false"
+                    }
+                    className="flex h-10 w-full rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ea4c00]"
+                  >
+                    <option value="false">Provisório (aguardando confirmação)</option>
+                    <option value="true">Confirmado pela convenção</option>
                   </select>
                 </div>
               </div>

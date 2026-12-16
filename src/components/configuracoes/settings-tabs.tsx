@@ -6,6 +6,7 @@ import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { CourierOption } from "@/src/services/shipments.service";
 import type { ReportRecipientRow } from "@/src/services/report.service";
 import type { NotificationRuleRow } from "@/src/services/settings.service";
+import type { AlertDispatchRow } from "@/src/services/notifications.service";
 import type { UserAccountRow } from "@/src/services/users.service";
 import { CondominiumsManager } from "@/src/components/condominios/condominiums-manager";
 import { AccountsManager } from "@/src/components/configuracoes/accounts-manager";
@@ -25,6 +26,7 @@ interface SettingsTabsProps {
   initialCouriers: CourierOption[];
   initialRecipients: ReportRecipientRow[];
   initialRules: NotificationRuleRow[];
+  initialDispatches: AlertDispatchRow[];
   canManageCondos: boolean;
   currentUserId: string;
 }
@@ -35,6 +37,7 @@ export function SettingsTabs({
   initialCouriers,
   initialRecipients,
   initialRules,
+  initialDispatches,
   canManageCondos,
   currentUserId,
 }: SettingsTabsProps) {
@@ -131,7 +134,10 @@ export function SettingsTabs({
             />
           </div>
           <div className="min-w-0 xl:col-span-6">
-            <NotificationRulesManager initialRules={initialRules} />
+            <NotificationRulesManager
+              initialRules={initialRules}
+              initialDispatches={initialDispatches}
+            />
           </div>
         </div>
       )}

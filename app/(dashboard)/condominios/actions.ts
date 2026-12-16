@@ -46,6 +46,8 @@ export async function createCondominiumAction(
     sindico_term_start: String(formData.get("sindico_term_start") ?? "") || null,
     sindico_term_end: String(formData.get("sindico_term_end") ?? "") || null,
     sindico_is_professional: formData.get("sindico_is_professional") === "true",
+    notice_days: Number(formData.get("notice_days") ?? 10) || 10,
+    notice_days_confirmed: formData.get("notice_days_confirmed") === "true",
     active: formData.get("active") !== "false",
   });
 
@@ -74,6 +76,8 @@ export async function updateCondominiumAction(
     sindico_term_start: String(formData.get("sindico_term_start") ?? "") || null,
     sindico_term_end: String(formData.get("sindico_term_end") ?? "") || null,
     sindico_is_professional: formData.get("sindico_is_professional") === "true",
+    notice_days: Number(formData.get("notice_days") ?? 10) || 10,
+    notice_days_confirmed: formData.get("notice_days_confirmed") === "true",
     active: formData.get("active") !== "false",
   });
 

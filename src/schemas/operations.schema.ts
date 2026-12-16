@@ -191,9 +191,15 @@ export const shipmentDeliverSchema = z.object({
 });
 
 export const notificationRuleSchema = z.object({
-  event_type: z.enum(["insurance_due", "quota_overdue", "assembly_notice"]),
+  event_type: z.enum([
+    "insurance_due",
+    "quota_overdue",
+    "assembly_notice",
+    "sindico_mandate",
+    "ago_expected",
+  ]),
   days_before: z
-    .array(z.coerce.number().int().min(0).max(365))
+    .array(z.coerce.number().int().min(-30).max(365))
     .min(1, "Informe pelo menos um prazo em dias."),
   target_role: z.enum(["admin", "gestor", "operador", "seguros", "entregador"]),
   active: z.boolean(),

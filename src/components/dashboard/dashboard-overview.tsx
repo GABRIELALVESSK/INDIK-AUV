@@ -69,6 +69,9 @@ export interface DashboardOverviewData {
   mandatesExpired: number;
   mandatesExpiring: number;
   mandatesTotal: number;
+  assemblyNoticeAlerts: number;
+  agoExpectedAlerts: number;
+  failedDispatchesCount: number;
   healthScore: number;
   barPoints: DashboardBarPoint[];
   insurerShares: DashboardInsurerShare[];
@@ -174,7 +177,11 @@ export function DashboardOverview({ data }: { data: DashboardOverviewData }) {
   ];
 
   const totalAlerts =
-    data.mandatesExpired + data.expiredPolicies + data.alertPolicies;
+    data.mandatesExpired +
+    data.expiredPolicies +
+    data.alertPolicies +
+    data.assemblyNoticeAlerts +
+    data.agoExpectedAlerts;
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-4 pb-6">
@@ -432,9 +439,14 @@ export function DashboardOverview({ data }: { data: DashboardOverviewData }) {
                 </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
                   {totalAlerts > 0
-                    ? `${data.mandatesExpired} mandato(s) de síndico vencido(s), ${data.expiredPolicies} apólice(s) vencida(s) e ${data.alertPolicies} em alerta próximo.`
-                    : "Nenhum seguro ou mandato de síndico vencido encontrado no momento."}
+                    ? `${data.mandatesExpired} mandato(s) vencido(s), ${data.expiredPolicies + data.alertPolicies} seguro(s) em atenção, ${data.assemblyNoticeAlerts} edital(is) e ${data.agoExpectedAlerts} AGO(s) esperada(s).`
+                    : "Nenhum seguro, mandato, edital ou AGO pendente encontrado no momento."}
                 </p>
+                {data.failedDispatchesCount > 0 && (
+                  <p className="mt-1 text-[11px] font-semibold text-red-600">
+                    {data.failedDispatchesCount} falha(s) no envio automático de alertas — verifique em Configurações.
+                  </p>
+                )}
                 <Link
                   href={data.mandatesExpired > 0 ? "/configuracoes" : "/seguros"}
                   className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-slate-900 transition-colors hover:text-[#ea4c00]"

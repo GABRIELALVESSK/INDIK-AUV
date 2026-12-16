@@ -133,6 +133,13 @@ export const condominiumInputSchema = z.object({
       "Informe uma data válida de término de mandato.",
     ),
   sindico_is_professional: z.boolean().default(false),
+  notice_days: z.coerce
+    .number()
+    .int()
+    .min(1, "O prazo do edital deve ser de pelo menos 1 dia.")
+    .max(90, "O prazo do edital deve ser de no máximo 90 dias.")
+    .default(10),
+  notice_days_confirmed: z.boolean().default(false),
   active: z.boolean().default(true),
 });
 

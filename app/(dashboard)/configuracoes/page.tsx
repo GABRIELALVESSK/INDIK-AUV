@@ -4,6 +4,7 @@ import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { listCondominiums } from "@/src/services/condominium.service";
 import { listReportRecipients } from "@/src/services/report.service";
 import { listNotificationRules } from "@/src/services/settings.service";
+import { listRecentAlertDispatches } from "@/src/services/notifications.service";
 import { listCouriers } from "@/src/services/shipments.service";
 import { listUserAccounts } from "@/src/services/users.service";
 import { SettingsTabs } from "@/src/components/configuracoes/settings-tabs";
@@ -16,13 +17,14 @@ export default async function SettingsPage() {
     redirect("/");
   }
 
-  const [condosRes, accountsRes, recRes, rulesRes, couriersRes] =
+  const [condosRes, accountsRes, recRes, rulesRes, couriersRes, dispatches] =
     await Promise.all([
       listCondominiums(),
       listUserAccounts(),
       listReportRecipients(),
       listNotificationRules(),
       listCouriers(),
+      listRecentAlertDispatches(),
     ]);
 
   return (
@@ -39,6 +41,7 @@ export default async function SettingsPage() {
         initialCouriers={couriersRes.data ?? []}
         initialRecipients={recRes.data ?? []}
         initialRules={rulesRes.data ?? []}
+        initialDispatches={dispatches}
         canManageCondos={true}
         currentUserId={session.userId}
       />

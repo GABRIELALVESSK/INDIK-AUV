@@ -15,10 +15,8 @@ import {
   toggleUserAccountActive,
   updateUserAccount,
 } from "@/src/services/users.service";
-import type {
-  AppRole,
-  NotificationEventType,
-} from "@/src/lib/database.types";
+import type { AppRole } from "@/src/lib/database.types";
+import type { NotificationRuleInput } from "@/src/schemas/operations.schema";
 import type { ServiceResult } from "@/src/services/condominium.service";
 
 export async function addRecipientAction(
@@ -48,18 +46,29 @@ export async function removeRecipientAction(
 }
 
 export async function saveNotificationRuleAction(formData: FormData) {
-  const daysRaw = String(formData.get("days_before") ?? "60,30,15");
+  const daysRaw = String(formData.get("days_before") ?? "").trim();
   const days = daysRaw
     .split(",")
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isFinite(n) && n >= 0);
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => Number(s))
+    .filter((n) => Number.isFinite(n) && n >= -30);
+
+  if (days.length === 0) {
+    return {
+      ok: false as const,
+      error: "Informe pelo menos um prazo válido em dias (ex.: 60, 30, 15).",
+    };
+  }
 
   const res = await upsertNotificationRule({
     event_type: String(
       formData.get("event_type") ?? "insurance_due",
-    ) as NotificationEventType,
+    ) as NotificationRuleInput["event_type"],
     days_before: days,
-    target_role: String(formData.get("target_role") ?? "seguros") as AppRole,
+    target_role: String(
+      formData.get("target_role") ?? "seguros",
+    ) as NotificationRuleInput["target_role"],
     active: formData.get("active") !== "false",
   });
 

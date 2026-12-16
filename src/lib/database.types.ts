@@ -27,8 +27,14 @@ export type TriageBatchStatus = "aberto" | "fechado";
 export type DocumentStatus = "recebido" | "em_expedicao" | "entregue" | "arquivado";
 export type PayableStatus = "pendente" | "aprovado" | "pago" | "cancelado";
 export type AttachmentStatus = "sem_anexo" | "pendente_anexo" | "ok";
-export type NotificationEventType = "insurance_due" | "quota_overdue" | "assembly_notice";
-export type NotificationQueueStatus = "pending" | "sent" | "logged_test" | "failed";
+export type NotificationEventType =
+  | "insurance_due"
+  | "quota_overdue"
+  | "assembly_notice"
+  | "sindico_mandate"
+  | "ago_expected"
+  | "digital_certificate";
+export type NotificationQueueStatus = "pending" | "sent" | "logged_test" | "failed" | "skipped";
 export type QuotaStatus = "pendente" | "parcial" | "completo";
 export type BalanceSheetStatus = "pendente" | "recebido" | "enviado" | "atrasado";
 export type AssemblyType = "AGO" | "AGE";
@@ -128,6 +134,8 @@ export type Database = {
           sindico_term_start: string | null;
           sindico_term_end: string | null;
           sindico_is_professional: boolean;
+          notice_days: number;
+          notice_days_confirmed: boolean;
           active: boolean;
           created_at: string;
           updated_at: string;
@@ -152,6 +160,8 @@ export type Database = {
           sindico_term_start?: string | null;
           sindico_term_end?: string | null;
           sindico_is_professional?: boolean;
+          notice_days?: number;
+          notice_days_confirmed?: boolean;
           active?: boolean;
           created_by?: string | null;
           deleted_at?: string | null;
@@ -172,6 +182,8 @@ export type Database = {
           sindico_term_start?: string | null;
           sindico_term_end?: string | null;
           sindico_is_professional?: boolean;
+          notice_days?: number;
+          notice_days_confirmed?: boolean;
           active?: boolean;
           deleted_at?: string | null;
         }
@@ -516,6 +528,45 @@ export type Database = {
           target_role?: AppRole;
           active?: boolean;
           deleted_at?: string | null;
+        }
+      >;
+      alert_dispatches: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          alert_type: string;
+          entity_id: string;
+          due_date: string;
+          dispatch_date: string;
+          milestone_days: number;
+          recipients: string[];
+          fallback_used: boolean;
+          status: NotificationQueueStatus;
+          error_message: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          alert_type: string;
+          entity_id: string;
+          due_date: string;
+          dispatch_date: string;
+          milestone_days: number;
+          recipients?: string[];
+          fallback_used?: boolean;
+          status?: NotificationQueueStatus;
+          error_message?: string | null;
+          created_by?: string | null;
+        },
+        {
+          dispatch_date?: string;
+          recipients?: string[];
+          fallback_used?: boolean;
+          status?: NotificationQueueStatus;
+          error_message?: string | null;
         }
       >;
       notification_queue: GenericTable<
@@ -893,6 +944,19 @@ export type Database = {
       enqueue_due_notifications: {
         Args: Record<PropertyKey, never>;
         Returns: number;
+      };
+      reserve_alert_dispatch: {
+        Args: {
+          p_organization_id: string;
+          p_alert_type: string;
+          p_entity_id: string;
+          p_due_date: string;
+          p_dispatch_date: string;
+          p_milestone_days: number;
+          p_recipients: string[];
+          p_fallback_used: boolean;
+        };
+        Returns: string | null;
       };
     };
     Enums: {

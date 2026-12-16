@@ -13,6 +13,12 @@ import {
 } from "@/src/lib/condominium-format";
 import { formatCurrencyBRL, formatDateBR } from "@/src/lib/format";
 import {
+  resolveAssemblyNoticeAlerts,
+  resolveNextAgoAlerts,
+  type AlertAssemblyInput,
+  type AlertCondoInput,
+} from "@/src/lib/alerts-resolver";
+import {
   DashboardOverview,
   type DashboardActivityItem,
   type DashboardBarPoint,
@@ -104,6 +110,7 @@ export default async function DashboardHomePage() {
     balanceSheetsQuery,
     assembliesQuery,
     documentsQuery,
+    failedDispatchesQuery,
   ] = await Promise.all([
     getCurrentSessionContext(),
     listCondominiums(),
@@ -121,16 +128,21 @@ export default async function DashboardHomePage() {
       .is("deleted_at", null),
     supabase
       .from("assemblies")
-      .select("id, condominium_id, type, assembly_date, status, condominiums(name)")
+      .select("id, condominium_id, type, assembly_date, notice_deadline, status, condominiums(name)")
       .is("deleted_at", null)
       .order("assembly_date", { ascending: true })
-      .limit(20),
+      .limit(100),
     supabase
       .from("documents")
       .select("id, condominium_id, type, received_on, due_date, amount, created_at, condominiums(name)")
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(120),
+    supabase
+      .from("alert_dispatches")
+      .select("id")
+      .eq("status", "failed")
+      .limit(50),
   ]);
 
   const todayIso = getTodayIsoSaoPaulo();
@@ -392,6 +404,44 @@ export default async function DashboardHomePage() {
     });
   }
 
+  const resolverCondos: AlertCondoInput[] = activeCondoList.map((c) => ({
+    id: c.id,
+    name: getCleanCondoName(c),
+    active: c.active,
+    noticeDays: c.notice_days ?? 10,
+    noticeDaysConfirmed: Boolean(c.notice_days_confirmed),
+    sindicoName: c.sindico_name,
+    sindicoTermEnd: c.sindico_term_end,
+  }));
+  const resolverCondosById = new Map(resolverCondos.map((c) => [c.id, c]));
+  const resolverAssemblies: AlertAssemblyInput[] = (assembliesQuery.data ?? []).map(
+    (a) => ({
+      id: a.id,
+      condominiumId: a.condominium_id,
+      condominiumName: cleanCondoNameFromRaw(
+        (a.condominiums as unknown as { name: string } | null)?.name,
+      ),
+      type: a.type,
+      assemblyDate: a.assembly_date,
+      noticeDeadline: a.notice_deadline,
+      status: a.status,
+    }),
+  );
+
+  const assemblyNoticeAlerts = resolveAssemblyNoticeAlerts({
+    assemblies: resolverAssemblies,
+    condosById: resolverCondosById,
+    todayIso,
+    mode: "radar",
+  }).length;
+  const agoExpectedAlerts = resolveNextAgoAlerts({
+    condos: resolverCondos,
+    assemblies: resolverAssemblies,
+    todayIso,
+    mode: "radar",
+  }).length;
+  const failedDispatchesCount = failedDispatchesQuery.data?.length ?? 0;
+
   const overviewData: DashboardOverviewData = {
     userName: session?.profile.full_name ?? "Equipe INDIk",
     organizationName: session?.organization.name ?? "Administradora Matriz",
@@ -414,6 +464,9 @@ export default async function DashboardHomePage() {
     mandatesExpired,
     mandatesExpiring,
     mandatesTotal,
+    assemblyNoticeAlerts,
+    agoExpectedAlerts,
+    failedDispatchesCount,
     healthScore,
     barPoints,
     insurerShares,
