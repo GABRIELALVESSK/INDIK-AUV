@@ -4,8 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
+  Building2,
   Clock,
   ExternalLink,
   FolderOpen,
@@ -16,6 +15,7 @@ import {
   Power,
   Search,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import type {
@@ -39,10 +39,12 @@ import {
 } from "@/src/lib/format";
 import { getSindicoMandateStatus } from "@/src/lib/condominium-format";
 import { Button } from "@/src/components/ui/button";
+import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { Badge } from "@/src/components/ui/badge";
 import { Card, CardContent } from "@/src/components/ui/card";
+import { PaginationBar } from "@/src/components/ui/pagination-bar";
 
 interface CondominiumsManagerProps {
   initialItems: CondominiumRow[];
@@ -79,6 +81,20 @@ function toStandardText(value: string): string {
     .join("");
 }
 
+function getInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(
+      (p) =>
+        p.length > 1 &&
+        !["de", "da", "do", "das", "dos"].includes(p.toLowerCase()),
+    );
+  if (parts.length === 0) return name.slice(0, 2).toUpperCase();
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 function getCondoCode(row: CondominiumRow): string {
   if (row.external_code) return row.external_code;
   const bracketMatch = row.name.match(/\[\s*(\d+)\s*\]/);
@@ -106,7 +122,7 @@ export function CondominiumsManager({
   const [mandateFilter, setMandateFilter] = useState<MandateFilter>("all");
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(15);
+  const [pageSize, setPageSize] = useState<5 | 10 | 15>(10);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<ModalTab>("geral");
   const [editing, setEditing] = useState<CondominiumRow | null>(null);
@@ -294,21 +310,71 @@ export function CondominiumsManager({
     });
   }
 
+  const activeCount = items.filter((i) => i.active).length;
+  const activePct =
+    items.length > 0 ? Math.round((activeCount / items.length) * 100) : 0;
+  const withSindicoCount = items.filter(
+    (i) => i.active && Boolean(i.sindico_name),
+  ).length;
+  const validMandatesCount = Math.max(
+    0,
+    withSindicoCount - mandateSummary.expired.length - mandateSummary.expiring.length,
+  );
+
   return (
     <div className="space-y-4">
+      <BentoKpiGrid
+        items={[
+          {
+            label: "Condomínios Ativos",
+            value: activeCount,
+            hint: `de ${items.length} cadastrados (${activePct}%)`,
+            icon: Building2,
+            tone: "orange",
+            progressPct: activePct,
+          },
+          {
+            label: "Mandatos Vigentes",
+            value: validMandatesCount,
+            hint: `${mandateSummary.missing} sem síndico informado`,
+            icon: UserCheck,
+            tone: "emerald",
+          },
+          {
+            label: "Vencem em até 45d",
+            value: mandateSummary.expiring.length,
+            hint: "Renovação / AGO próxima",
+            icon: Clock,
+            tone: "amber",
+          },
+          {
+            label: "Mandatos Vencidos",
+            value: mandateSummary.expired.length,
+            hint:
+              mandateSummary.expired.length > 0
+                ? "Atualize pela ata ou ficha"
+                : "Nenhum mandato vencido",
+            icon: AlertTriangle,
+            tone: mandateSummary.expired.length > 0 ? "red" : "slate",
+          },
+        ]}
+      />
+
       {/* Alertas de mandatos vencidos / próximos do vencimento */}
       {(mandateSummary.expired.length > 0 || mandateSummary.expiring.length > 0) && (
-        <div className="flex flex-col gap-2.5 sm:flex-row">
+        <div className="flex flex-col gap-3 sm:flex-row">
           {mandateSummary.expired.length > 0 && (
-            <div className="flex flex-1 items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/90 px-4 py-3 text-red-900">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                <div className="text-xs sm:text-sm">
-                  <span className="font-semibold">
+            <div className="flex flex-1 items-center justify-between gap-3 rounded-2xl border border-red-200/80 bg-white px-4 py-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600 ring-1 ring-red-200/70">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 text-xs">
+                  <span className="font-semibold text-slate-900">
                     {mandateSummary.expired.length} condomínio(s) com mandato de
                     síndico vencido
                   </span>
-                  <div className="mt-0.5 text-xs text-red-700">
+                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
                     {mandateSummary.expired
                       .slice(0, 4)
                       .map((c) => getCleanCondoName(c))
@@ -332,7 +398,7 @@ export function CondominiumsManager({
                 className={
                   mandateFilter === "expired"
                     ? "shrink-0 bg-red-600 text-white hover:bg-red-700"
-                    : "shrink-0 border-red-300 bg-white text-red-700 hover:bg-red-100"
+                    : "shrink-0 border-red-200 bg-white text-red-700 hover:bg-red-50"
                 }
               >
                 {mandateFilter === "expired" ? "Mostrar todos" : "Filtrar vencidos"}
@@ -341,15 +407,17 @@ export function CondominiumsManager({
           )}
 
           {mandateSummary.expiring.length > 0 && (
-            <div className="flex flex-1 items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-amber-900">
-              <div className="flex items-start gap-2.5">
-                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                <div className="text-xs sm:text-sm">
-                  <span className="font-semibold">
+            <div className="flex flex-1 items-center justify-between gap-3 rounded-2xl border border-amber-200/80 bg-white px-4 py-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-200/70">
+                  <Clock className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 text-xs">
+                  <span className="font-semibold text-slate-900">
                     {mandateSummary.expiring.length} mandato(s) vencem em até 45
                     dias
                   </span>
-                  <div className="mt-0.5 text-xs text-amber-700">
+                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
                     {mandateSummary.expiring
                       .slice(0, 3)
                       .map((c) => getCleanCondoName(c))
@@ -370,11 +438,7 @@ export function CondominiumsManager({
                   );
                   setCurrentPage(1);
                 }}
-                className={
-                  mandateFilter === "expiring"
-                    ? "shrink-0 bg-amber-600 text-white hover:bg-amber-700"
-                    : "shrink-0 border-amber-300 bg-white text-amber-800 hover:bg-amber-100"
-                }
+                className="shrink-0"
               >
                 {mandateFilter === "expiring" ? "Mostrar todos" : "Ver próximos"}
               </Button>
@@ -384,10 +448,10 @@ export function CondominiumsManager({
       )}
 
       {/* Barra de busca, filtros de mandato, ordenação e novo condomínio */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-1 flex-wrap items-center gap-2">
           <div className="relative w-full sm:max-w-xs">
-            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <Input
               value={search}
               onChange={(e) => {
@@ -395,11 +459,11 @@ export function CondominiumsManager({
                 setCurrentPage(1);
               }}
               placeholder="Buscar condomínio, código ou síndico..."
-              className="h-10 bg-white pl-9 text-sm sm:h-9"
+              className="h-9 bg-white pl-10 text-xs sm:text-sm"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
                 { key: "all", label: "Todos" },
@@ -424,10 +488,10 @@ export function CondominiumsManager({
                   setMandateFilter(pill.key);
                   setCurrentPage(1);
                 }}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
                   mandateFilter === pill.key
-                    ? "bg-slate-900 text-white"
-                    : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
+                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
                 }`}
               >
                 {pill.label}
@@ -444,14 +508,14 @@ export function CondominiumsManager({
               setCurrentPage(1);
             }}
             aria-label="Ordenar por"
-            className="h-10 flex-1 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-700 sm:h-9 sm:flex-none"
+            className="h-9 flex-1 rounded-xl border border-slate-200/90 bg-white px-3 text-xs font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#ea4c00] focus:outline-none sm:flex-none"
           >
             <option value="name">Ordenar: Nome (A–Z)</option>
             <option value="code">Ordenar: Código</option>
           </select>
 
           {canManage && (
-            <Button size="sm" className="h-10 shrink-0 sm:h-9" onClick={openCreate}>
+            <Button size="sm" className="h-9 shrink-0" onClick={openCreate}>
               <Plus className="h-4 w-4" />
               Novo Condomínio
             </Button>
@@ -610,7 +674,7 @@ export function CondominiumsManager({
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-left font-sans text-sm text-slate-900">
-                <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
+                <thead className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold tracking-wider uppercase text-slate-400">
                   <tr>
                     <th className="w-20 px-4 py-3">Código</th>
                     <th className="px-4 py-3">Condomínio</th>
@@ -621,7 +685,7 @@ export function CondominiumsManager({
                     <th className="w-36 px-4 py-3 text-right">Ações</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
+                <tbody className="divide-y divide-slate-100 bg-white">
                   {filtered.length === 0 ? (
                     <tr>
                       <td
@@ -646,24 +710,31 @@ export function CondominiumsManager({
                         key={row.id}
                         className={
                           isExpired
-                            ? "bg-red-50/45 hover:bg-red-50/70"
-                            : "hover:bg-slate-50/80"
+                            ? "bg-red-50/40 transition-colors hover:bg-red-50/65"
+                            : "transition-colors hover:bg-orange-50/25"
                         }
                       >
-                        <td className="px-4 py-3.5 align-top font-mono text-xs font-medium text-slate-600 tabular-nums">
+                        <td className="px-4 py-3.5 align-top font-mono text-xs font-medium text-slate-500 tabular-nums">
                           {getCondoCode(row)}
                         </td>
                         <td className="px-4 py-3.5 align-top">
-                          <button
-                            type="button"
-                            onClick={() => openDossier(row)}
-                            className="text-left font-semibold text-slate-900 hover:text-[#ea4c00] hover:underline"
-                            title="Abrir ficha completa (Triagem, Seguros, Cotas, Balancetes, Assembleias, Síndico, Conselheiros)"
-                          >
-                            {getCleanCondoName(row)}
-                          </button>
-                          <div className="mt-0.5 text-xs text-slate-500">
-                            Gestor: {toStandardText(row.manager_name ?? "Caroline Nunes")}
+                          <div className="flex items-start gap-2.5">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#fff4ed] text-[11px] font-bold text-[#ea4c00] ring-1 ring-orange-200/70">
+                              {getInitials(getCleanCondoName(row))}
+                            </div>
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => openDossier(row)}
+                                className="text-left text-xs font-semibold text-slate-900 hover:text-[#ea4c00] hover:underline sm:text-sm"
+                                title="Abrir ficha completa (Triagem, Seguros, Cotas, Balancetes, Assembleias, Síndico, Conselheiros)"
+                              >
+                                {getCleanCondoName(row)}
+                              </button>
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                Gestor: {toStandardText(row.manager_name ?? "Caroline Nunes")}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="px-4 py-3.5 align-top text-xs leading-relaxed text-slate-700">
@@ -805,55 +876,13 @@ export function CondominiumsManager({
 
       {/* Paginação */}
       {filtered.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600 shadow-sm">
-          <div className="flex items-center gap-3">
-            <span>
-              Mostrando <strong>{startIndex + 1}</strong>–
-              <strong>{Math.min(startIndex + pageSize, filtered.length)}</strong> de{" "}
-              <strong>{filtered.length}</strong>
-            </span>
-            <select
-              value={pageSize}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value));
-                setCurrentPage(1);
-              }}
-              aria-label="Itens por página"
-              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-700"
-            >
-              <option value={10}>10 / pág.</option>
-              <option value={15}>15 / pág.</option>
-              <option value={25}>25 / pág.</option>
-              <option value={50}>50 / pág.</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={safePage <= 1}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Anterior
-            </Button>
-            <span className="px-2 text-sm text-slate-700">
-              Página <strong>{safePage}</strong> de <strong>{totalPages}</strong>
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={safePage >= totalPages}
-            >
-              Próxima
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
+        <PaginationBar
+          totalItems={filtered.length}
+          currentPage={safePage}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={setPageSize}
+        />
       )}
 
       {/* MODAL: FICHA COMPLETA DO CONDOMÍNIO */}
