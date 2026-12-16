@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -123,6 +123,30 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(role));
 
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("indik-sidebar-collapsed");
+      if (saved === "1") setCollapsed(true);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          "indik-sidebar-collapsed",
+          next ? "1" : "0",
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
+
   const renderLinks = (opts?: { onNavigate?: () => void; compact?: boolean }) =>
     visibleItems.map((item) => {
       const Icon = item.icon;
@@ -175,29 +199,50 @@ export function AppShell({
 
   return (
     <div className="flex min-h-[100dvh] bg-white">
-      {/* Sidebar Desktop */}
+      {/* Sidebar Desktop (fixa na altura da tela para manter rodapé e botão minimizar sempre visíveis) */}
       <aside
         className={cn(
-          "hidden shrink-0 flex-col border-r border-slate-200/80 bg-white transition-[width] duration-200 ease-out md:flex",
+          "hidden shrink-0 flex-col border-r border-slate-200/80 bg-white transition-[width] duration-200 ease-out md:sticky md:top-0 md:flex md:h-dvh",
           collapsed ? "w-[76px]" : "w-64",
         )}
       >
         <div
           className={cn(
             "border-b border-slate-100 transition-all",
-            collapsed ? "px-2.5 py-4" : "px-5 py-4",
+            collapsed ? "px-2.5 py-3.5" : "px-4 py-3.5",
           )}
         >
-          <div className="flex items-center justify-center py-0.5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo-indik.png"
-              alt="Indik Assessoria Imobiliária"
-              className={cn(
-                "w-auto object-contain transition-all duration-200",
-                collapsed ? "h-8" : "h-11",
+          <div
+            className={cn(
+              "flex items-center",
+              collapsed ? "flex-col gap-2" : "justify-between gap-2",
+            )}
+          >
+            <div className={cn("flex items-center", collapsed ? "justify-center" : "pl-1")}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo-indik.png"
+                alt="Indik Assessoria Imobiliária"
+                className={cn(
+                  "w-auto object-contain transition-all duration-200",
+                  collapsed ? "h-8" : "h-10",
+                )}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              title={collapsed ? "Expandir barra lateral" : "Minimizar barra lateral"}
+              aria-label={collapsed ? "Expandir barra lateral" : "Minimizar barra lateral"}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50/70 text-slate-500 transition-colors hover:border-[#ea4c00]/40 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
+            >
+              {collapsed ? (
+                <ChevronsRight className="h-4 w-4" />
+              ) : (
+                <ChevronsLeft className="h-4 w-4" />
               )}
-            />
+            </button>
           </div>
         </div>
 
@@ -246,19 +291,19 @@ export function AppShell({
           {/* Botão Recolher/Expandir sidebar (estilo referência) */}
           <button
             type="button"
-            onClick={() => setCollapsed((prev) => !prev)}
-            title={collapsed ? "Expandir menu" : "Recolher menu"}
+            onClick={toggleCollapsed}
+            title={collapsed ? "Expandir menu" : "Minimizar menu"}
             className={cn(
-              "mt-2.5 flex w-full items-center rounded-xl py-2 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100/80 hover:text-slate-900",
-              collapsed ? "justify-center px-2" : "gap-2 px-3",
+              "mt-2.5 flex w-full items-center rounded-xl border border-slate-200/70 bg-slate-50/50 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]",
+              collapsed ? "justify-center px-2" : "justify-center gap-2 px-3",
             )}
           >
             {collapsed ? (
-              <ChevronsRight className="h-4 w-4 text-slate-400" />
+              <ChevronsRight className="h-4 w-4" />
             ) : (
               <>
-                <ChevronsLeft className="h-4 w-4 text-slate-400" />
-                <span>Recolher menu</span>
+                <ChevronsLeft className="h-4 w-4" />
+                <span>Minimizar menu</span>
               </>
             )}
           </button>
