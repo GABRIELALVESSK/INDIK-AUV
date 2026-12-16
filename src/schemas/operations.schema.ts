@@ -33,6 +33,17 @@ export const insurancePolicySchema = z
       }),
     premium: z.coerce.number().min(0, "O prêmio não pode ser negativo."),
     installments_count: z.coerce.number().int().min(1).max(36),
+    broker_type: z
+      .enum(["corretora", "condominio", "sindico"])
+      .nullable()
+      .optional(),
+    broker_name: z
+      .string()
+      .trim()
+      .max(120)
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null)),
     notes: z
       .string()
       .trim()

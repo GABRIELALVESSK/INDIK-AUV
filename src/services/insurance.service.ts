@@ -10,6 +10,7 @@ import {
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import type { ServiceResult } from "@/src/services/condominium.service";
 import { sendInsuranceAlertsForOrganization } from "@/src/services/notifications.service";
+import { applyBrokerToNotes } from "@/src/lib/insurance-broker";
 import { logger } from "@/src/lib/logger";
 
 export type InsurancePolicyRow =
@@ -96,13 +97,21 @@ export async function createInsurancePolicy(
     };
   }
 
+  const { broker_type, broker_name, ...dbPayload } = parsed.data;
+  const notesWithBroker = applyBrokerToNotes(
+    dbPayload.notes,
+    broker_type,
+    broker_name,
+  );
+
   const supabase = await createSupabaseServerClient();
   let { data, error } = await supabase
     .from("insurance_policies")
     .insert({
       organization_id: session.organization.id,
       created_by: session.userId,
-      ...parsed.data,
+      ...dbPayload,
+      notes: notesWithBroker,
       effective_due_date: parsed.data.end_date,
       attachment_status: "sem_anexo",
     })
@@ -111,10 +120,10 @@ export async function createInsurancePolicy(
 
   // Fallback compatível caso a coluna received_on ainda não tenha sido aplicada no banco
   if (error && error.message.includes("received_on")) {
-    const { received_on, ...rest } = parsed.data;
+    const { received_on, ...rest } = dbPayload;
     const taggedNotes = received_on
-      ? [rest.notes, `[RECEBIDA:${received_on}]`].filter(Boolean).join(" ")
-      : rest.notes;
+      ? [notesWithBroker, `[RECEBIDA:${received_on}]`].filter(Boolean).join(" ")
+      : notesWithBroker;
 
     const retry = await supabase
       .from("insurance_policies")
@@ -191,10 +200,26 @@ export async function updateInsurancePolicy(
 
   const effectiveDueDate = maxInstallment?.due_date ?? parsed.data.end_date;
 
+  const { broker_type, broker_name, ...dbPayload } = parsed.data;
+  const preservedReceivedTag = existing.notes?.match(RECEIVED_TAG_REGEX)?.[0] ?? null;
+  const baseNotesWithoutBroker = (dbPayload.notes ?? existing.notes ?? "")
+    .replace(RECEIVED_TAG_REGEX, "")
+    .trim();
+  const notesWithBroker = applyBrokerToNotes(
+    baseNotesWithoutBroker,
+    broker_type,
+    broker_name,
+  );
+  const finalNotes = [notesWithBroker, preservedReceivedTag]
+    .filter(Boolean)
+    .join(" ")
+    .trim() || null;
+
   let { data, error } = await admin
     .from("insurance_policies")
     .update({
-      ...parsed.data,
+      ...dbPayload,
+      notes: finalNotes,
       effective_due_date: effectiveDueDate,
     })
     .eq("id", policyId)
@@ -204,8 +229,8 @@ export async function updateInsurancePolicy(
     .single();
 
   if (error && error.message.includes("received_on")) {
-    const { received_on, ...rest } = parsed.data;
-    const baseNotes = (rest.notes ?? existing.notes ?? "")
+    const { received_on, ...rest } = dbPayload;
+    const baseNotes = (notesWithBroker ?? "")
       .replace(/\[RECEBIDA:\d{4}-\d{2}-\d{2}\]/g, "")
       .trim();
     const taggedNotes = received_on

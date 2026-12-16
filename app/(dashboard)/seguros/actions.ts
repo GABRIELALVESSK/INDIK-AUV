@@ -18,6 +18,13 @@ export async function createPolicyAction(formData: FormData) {
     received_on: String(formData.get("received_on") ?? "") || null,
     premium: Number(String(formData.get("premium") ?? "0").replace(",", ".")),
     installments_count: Number(formData.get("installments_count") ?? 1),
+    broker_type:
+      (String(formData.get("broker_type") ?? "") as
+        | "corretora"
+        | "condominio"
+        | "sindico"
+        | "") || null,
+    broker_name: String(formData.get("broker_name") ?? "") || null,
     notes: String(formData.get("notes") ?? "") || null,
   });
 
@@ -35,6 +42,13 @@ export async function updatePolicyAction(policyId: string, formData: FormData) {
     received_on: String(formData.get("received_on") ?? "") || null,
     premium: Number(String(formData.get("premium") ?? "0").replace(",", ".")),
     installments_count: Number(formData.get("installments_count") ?? 1),
+    broker_type:
+      (String(formData.get("broker_type") ?? "") as
+        | "corretora"
+        | "condominio"
+        | "sindico"
+        | "") || null,
+    broker_name: String(formData.get("broker_name") ?? "") || null,
     notes: String(formData.get("notes") ?? "") || null,
   });
 

@@ -1,7 +1,15 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { CheckCircle2, ChevronUp, Plus, X } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Pencil,
+  Plus,
+  X,
+} from "lucide-react";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { BalanceSheetRow } from "@/src/services/operations.service";
 import { saveBalanceSheetAction } from "@/app/(dashboard)/operations-actions";
@@ -11,14 +19,25 @@ import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 
-type StatusFilter = "todos" | "pendente" | "recebido" | "enviado" | "atrasado";
+type StatusFilter =
+  | "todos"
+  | "pendente"
+  | "recebido"
+  | "enviado"
+  | "atrasado"
+  | "nao_tem";
 
 const STATUS_LABELS: Record<string, string> = {
   pendente: "Pendente",
   recebido: "Recebido",
   enviado: "Enviado",
   atrasado: "Atrasado",
+  nao_tem: "Não tem",
 };
+
+function isNaoTemRow(row: BalanceSheetRow): boolean {
+  return (row.notes ?? "").toUpperCase().includes("NÃO TEM");
+}
 
 export function BalanceSheetsManager({
   initialItems,
@@ -30,6 +49,11 @@ export function BalanceSheetsManager({
   const [items, setItems] = useState(initialItems);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<5 | 10 | 15>(10);
+  const [editingRow, setEditingRow] = useState<BalanceSheetRow | null>(null);
+  const [editStatusChoice, setEditStatusChoice] = useState<string>("pendente");
+  const [editNotes, setEditNotes] = useState<string>("");
   const [feedback, setFeedback] = useState<{
     type: "ok" | "error";
     text: string;
@@ -38,21 +62,44 @@ export function BalanceSheetsManager({
 
   const counts = {
     todos: items.length,
-    pendente: items.filter((i) => i.status === "pendente").length,
+    pendente: items.filter((i) => i.status === "pendente" && !isNaoTemRow(i))
+      .length,
     recebido: items.filter((i) => i.status === "recebido").length,
     enviado: items.filter((i) => i.status === "enviado").length,
     atrasado: items.filter((i) => i.status === "atrasado").length,
+    nao_tem: items.filter((i) => isNaoTemRow(i)).length,
   };
 
   const visible =
     statusFilter === "todos"
       ? items
-      : items.filter((i) => i.status === statusFilter);
+      : statusFilter === "nao_tem"
+        ? items.filter((i) => isNaoTemRow(i))
+        : statusFilter === "pendente"
+          ? items.filter((i) => i.status === "pendente" && !isNaoTemRow(i))
+          : items.filter((i) => i.status === statusFilter);
+
+  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const paginated = visible.slice(startIndex, startIndex + pageSize);
+
+  function openEditModal(row: BalanceSheetRow) {
+    setEditingRow(row);
+    setEditStatusChoice(isNaoTemRow(row) ? "nao_tem" : row.status);
+    setEditNotes(row.notes ?? "");
+  }
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const fd = new FormData(form);
+    if (String(fd.get("status") ?? "") === "nao_tem") {
+      fd.set("status", "pendente");
+      if (!String(fd.get("notes") ?? "").trim()) {
+        fd.set("notes", "NÃO TEM");
+      }
+    }
     setFeedback(null);
 
     startTransition(async () => {
@@ -77,6 +124,7 @@ export function BalanceSheetsManager({
       });
       form.reset();
       setShowCreateForm(false);
+      setEditingRow(null);
       setFeedback({ type: "ok", text: "Balancete salvo com sucesso." });
     });
   }
@@ -92,6 +140,7 @@ export function BalanceSheetsManager({
               { key: "recebido", label: "Recebido" },
               { key: "enviado", label: "Enviado" },
               { key: "atrasado", label: "Atrasado" },
+              { key: "nao_tem", label: "Não tem" },
             ] as const
           ).map((tab) => {
             const active = statusFilter === tab.key;
@@ -99,7 +148,10 @@ export function BalanceSheetsManager({
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setStatusFilter(tab.key)}
+                onClick={() => {
+                  setStatusFilter(tab.key);
+                  setCurrentPage(1);
+                }}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors sm:py-1.5 ${
                   active
                     ? "bg-orange-500 text-white shadow-sm"
@@ -204,6 +256,7 @@ export function BalanceSheetsManager({
                 <option value="recebido">Recebido</option>
                 <option value="enviado">Enviado</option>
                 <option value="atrasado">Atrasado</option>
+                <option value="nao_tem">Não tem</option>
               </select>
             </div>
 
@@ -265,7 +318,9 @@ export function BalanceSheetsManager({
             Nenhum balancete registrado.
           </div>
         ) : (
-          visible.map((row) => (
+          paginated.map((row) => {
+            const naoTem = isNaoTemRow(row);
+            return (
             <div
               key={row.id}
               className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2"
@@ -279,17 +334,31 @@ export function BalanceSheetsManager({
                     Mês Ref.: {row.reference_month}
                   </div>
                 </div>
-                <Badge
-                  variant={
-                    row.status === "enviado"
-                      ? "success"
-                      : row.status === "atrasado"
-                        ? "danger"
-                        : "default"
-                  }
-                >
-                  {STATUS_LABELS[row.status] ?? row.status}
-                </Badge>
+                <div className="flex items-center gap-1.5">
+                  <Badge
+                    variant={
+                      naoTem
+                        ? "muted"
+                        : row.status === "enviado"
+                          ? "success"
+                          : row.status === "atrasado"
+                            ? "danger"
+                            : "default"
+                    }
+                  >
+                    {naoTem
+                      ? "Não tem"
+                      : (STATUS_LABELS[row.status] ?? row.status)}
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(row)}
+                    title="Editar balancete"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-orange-50 hover:text-orange-600"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
                 <div>
@@ -310,7 +379,8 @@ export function BalanceSheetsManager({
                 </div>
               </div>
             </div>
-          ))
+          );
+          })
         )}
       </div>
 
@@ -325,23 +395,31 @@ export function BalanceSheetsManager({
                 <th className="px-4 py-2.5">Recebimento</th>
                 <th className="px-4 py-2.5">Envio</th>
                 <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visible.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="px-4 py-8 text-center text-slate-500"
                   >
                     Nenhum balancete registrado.
                   </td>
                 </tr>
               ) : (
-                visible.map((row) => (
+                paginated.map((row) => {
+                  const naoTem = isNaoTemRow(row);
+                  return (
                   <tr key={row.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-2.5 font-medium text-slate-900">
                       {row.condominium_name}
+                      {row.notes && !naoTem && (
+                        <div className="text-[11px] font-normal text-slate-400">
+                          {row.notes}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 font-mono text-xs text-slate-700">
                       {row.reference_month}
@@ -359,23 +437,219 @@ export function BalanceSheetsManager({
                     <td className="px-4 py-2.5">
                       <Badge
                         variant={
-                          row.status === "enviado"
-                            ? "success"
-                            : row.status === "atrasado"
-                              ? "danger"
-                              : "default"
+                          naoTem
+                            ? "muted"
+                            : row.status === "enviado"
+                              ? "success"
+                              : row.status === "atrasado"
+                                ? "danger"
+                                : "default"
                         }
                       >
-                        {STATUS_LABELS[row.status] ?? row.status}
+                        {naoTem
+                          ? "Não tem"
+                          : (STATUS_LABELS[row.status] ?? row.status)}
                       </Badge>
                     </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(row)}
+                        title="Editar balancete"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-orange-50 hover:text-orange-600"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {visible.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600 shadow-sm">
+          <div className="flex items-center gap-3">
+            <span>
+              Mostrando <strong>{startIndex + 1}</strong>–
+              <strong>
+                {Math.min(startIndex + pageSize, visible.length)}
+              </strong>{" "}
+              de <strong>{visible.length}</strong>
+            </span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value) as 5 | 10 | 15);
+                setCurrentPage(1);
+              }}
+              aria-label="Itens por página"
+              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-700"
+            >
+              <option value={5}>5 por página</option>
+              <option value={10}>10 por página</option>
+              <option value={15}>15 por página</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="px-2 text-xs font-medium text-slate-700">
+              Página {safePage} de {totalPages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {editingRow && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Pencil className="h-4 w-4 text-orange-500" />
+                Editar Balancete — {editingRow.condominium_name}
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRow(null)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-3 p-5">
+              <input
+                type="hidden"
+                name="condominium_id"
+                value={editingRow.condominium_id}
+              />
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="edit-bs-month" className="text-xs">
+                    Mês Ref.
+                  </Label>
+                  <Input
+                    id="edit-bs-month"
+                    name="reference_month"
+                    type="month"
+                    defaultValue={editingRow.reference_month}
+                    className="h-9"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="edit-bs-status" className="text-xs">
+                    Status
+                  </Label>
+                  <select
+                    id="edit-bs-status"
+                    name="status"
+                    value={editStatusChoice}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setEditStatusChoice(next);
+                      if (next === "nao_tem") {
+                        setEditNotes("NÃO TEM");
+                      } else if (editNotes.toUpperCase() === "NÃO TEM") {
+                        setEditNotes("");
+                      }
+                    }}
+                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                  >
+                    <option value="pendente">Pendente</option>
+                    <option value="recebido">Recebido</option>
+                    <option value="enviado">Enviado</option>
+                    <option value="atrasado">Atrasado</option>
+                    <option value="nao_tem">Não tem</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="edit-bs-rec" className="text-xs">
+                    Recebimento
+                  </Label>
+                  <Input
+                    id="edit-bs-rec"
+                    name="received_on"
+                    type="date"
+                    defaultValue={editingRow.received_on ?? ""}
+                    className="h-9"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="edit-bs-sent" className="text-xs">
+                    Data de Envio
+                  </Label>
+                  <Input
+                    id="edit-bs-sent"
+                    name="sent_on"
+                    type="date"
+                    defaultValue={editingRow.sent_on ?? ""}
+                    className="h-9"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="edit-bs-notes" className="text-xs">
+                  Observação
+                </Label>
+                <Input
+                  id="edit-bs-notes"
+                  name="notes"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Observação opcional..."
+                  className="h-9"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEditingRow(null)}
+                  disabled={isPending}
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" size="sm" disabled={isPending}>
+                  {isPending ? "Salvando..." : "Salvar Alterações"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

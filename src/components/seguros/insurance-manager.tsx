@@ -2,6 +2,8 @@
 
 import { useState, useTransition } from "react";
 import {
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   ExternalLink,
   History,
@@ -20,6 +22,11 @@ import {
   updatePolicyAction,
 } from "@/app/(dashboard)/seguros/actions";
 import { formatCurrencyBRL, formatDateBR } from "@/src/lib/format";
+import {
+  extractBrokerFromNotes,
+  formatBrokerLabel,
+  type BrokerOrigin,
+} from "@/src/lib/insurance-broker";
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -103,6 +110,8 @@ export function InsuranceManager({
   const [policies, setPolicies] = useState(initialPolicies);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<5 | 10 | 15>(10);
   const [historyCondo, setHistoryCondo] = useState<{
     id: string;
     name: string;
@@ -149,6 +158,8 @@ export function InsuranceManager({
   const [createPremium, setCreatePremium] = useState("");
   const [createInstallments, setCreateInstallments] = useState("12");
   const [createInstManual, setCreateInstManual] = useState(false);
+  const [createBrokerType, setCreateBrokerType] = useState<BrokerOrigin | "">("");
+  const [createBrokerName, setCreateBrokerName] = useState("");
 
   // Estado controlado do modal de edição
   const [editReceivedOn, setEditReceivedOn] = useState("");
@@ -157,8 +168,11 @@ export function InsuranceManager({
   const [editPremium, setEditPremium] = useState("");
   const [editInstallments, setEditInstallments] = useState("1");
   const [editInstManual, setEditInstManual] = useState(false);
+  const [editBrokerType, setEditBrokerType] = useState<BrokerOrigin | "">("");
+  const [editBrokerName, setEditBrokerName] = useState("");
 
   function openEditModal(policy: InsurancePolicyWithCondo) {
+    const broker = extractBrokerFromNotes(policy.notes);
     setEditingPolicy(policy);
     setEditReceivedOn(policy.received_on ?? "");
     setEditStartDate(policy.start_date);
@@ -166,6 +180,8 @@ export function InsuranceManager({
     setEditPremium(String(policy.premium));
     setEditInstallments(String(policy.installments_count));
     setEditInstManual(false);
+    setEditBrokerType(broker.brokerType ?? "");
+    setEditBrokerName(broker.brokerName ?? "");
   }
 
   function applyCreateDates(nextStart: string, nextEnd: string) {
@@ -219,6 +235,14 @@ export function InsuranceManager({
     statusFilter === "todos"
       ? policiesWithStatus
       : policiesWithStatus.filter((p) => p.computedStatus.key === statusFilter);
+
+  const totalPages = Math.max(1, Math.ceil(filteredPolicies.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const paginatedPolicies = filteredPolicies.slice(
+    startIndex,
+    startIndex + pageSize,
+  );
 
   const policyCountByCondo = policiesWithStatus.reduce<Record<string, number>>(
     (acc, p) => {
@@ -278,6 +302,8 @@ export function InsuranceManager({
       setCreatePremium("");
       setCreateInstallments("12");
       setCreateInstManual(false);
+      setCreateBrokerType("");
+      setCreateBrokerName("");
       setShowCreateForm(false);
       setFeedback({ type: "ok", text: "Apólice cadastrada com sucesso." });
     });
@@ -398,7 +424,10 @@ export function InsuranceManager({
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setStatusFilter(tab.key)}
+                onClick={() => {
+                  setStatusFilter(tab.key);
+                  setCurrentPage(1);
+                }}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors sm:py-1.5 ${
                   active
                     ? "bg-orange-500 text-white shadow-sm"
@@ -695,6 +724,51 @@ export function InsuranceManager({
             />
           </div>
 
+          <div className="lg:col-span-4">
+            <Label
+              htmlFor="ins-broker-type"
+              className="mb-1 block text-[11px] font-medium text-slate-500"
+            >
+              Contratação / Corretora
+            </Label>
+            <select
+              id="ins-broker-type"
+              name="broker_type"
+              value={createBrokerType}
+              onChange={(e) => {
+                const next = e.target.value as BrokerOrigin | "";
+                setCreateBrokerType(next);
+                if (next !== "corretora") setCreateBrokerName("");
+              }}
+              className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+            >
+              <option value="">Não informado</option>
+              <option value="corretora">Corretora</option>
+              <option value="condominio">Condomínio (conta própria)</option>
+              <option value="sindico">Síndico (conta própria)</option>
+            </select>
+          </div>
+
+          {createBrokerType === "corretora" && (
+            <div className="lg:col-span-4">
+              <Label
+                htmlFor="ins-broker-name"
+                className="mb-1 block text-[11px] font-medium text-slate-500"
+              >
+                Nome da Corretora
+              </Label>
+              <Input
+                id="ins-broker-name"
+                name="broker_name"
+                value={createBrokerName}
+                onChange={(e) => setCreateBrokerName(e.target.value)}
+                placeholder="Ex.: Porto Corretora"
+                className="h-9"
+                required
+              />
+            </div>
+          )}
+
           <div className="flex items-end lg:col-span-2">
             <Button
               type="submit"
@@ -755,8 +829,10 @@ export function InsuranceManager({
             Nenhuma apólice encontrada para este filtro.
           </div>
         ) : (
-          filteredPolicies.map((p) => {
+          paginatedPolicies.map((p) => {
             const totalForCondo = policyCountByCondo[p.condominium_id] ?? 1;
+            const broker = extractBrokerFromNotes(p.notes);
+            const brokerLabel = formatBrokerLabel(broker.brokerType, broker.brokerName);
             return (
               <div
                 key={p.id}
@@ -779,6 +855,11 @@ export function InsuranceManager({
                     <div className="text-xs text-slate-500">
                       {p.insurer} · Nº {p.policy_number} · {p.installments_count}x
                     </div>
+                    {brokerLabel && (
+                      <div className="text-[11px] text-slate-500">
+                        {brokerLabel}
+                      </div>
+                    )}
                     {totalForCondo > 1 && (
                       <div className="text-[11px] text-slate-400">
                         {totalForCondo} apólices no histórico
@@ -920,8 +1001,10 @@ export function InsuranceManager({
                     </td>
                   </tr>
                 ) : (
-                  filteredPolicies.map((p) => {
+                  paginatedPolicies.map((p) => {
                     const totalForCondo = policyCountByCondo[p.condominium_id] ?? 1;
+                    const broker = extractBrokerFromNotes(p.notes);
+                    const brokerLabel = formatBrokerLabel(broker.brokerType, broker.brokerName);
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-2.5 font-medium text-slate-900">
@@ -949,6 +1032,11 @@ export function InsuranceManager({
                           <div className="text-xs text-slate-500">
                             Nº {p.policy_number} · {p.installments_count}x
                           </div>
+                          {brokerLabel && (
+                            <div className="text-[11px] text-slate-500">
+                              {brokerLabel}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-2.5 text-slate-700">
                           {p.received_on
@@ -1057,6 +1145,59 @@ export function InsuranceManager({
             </table>
           </div>
         </div>
+
+      {filteredPolicies.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600 shadow-sm">
+          <div className="flex items-center gap-3">
+            <span>
+              Mostrando <strong>{startIndex + 1}</strong>–
+              <strong>
+                {Math.min(startIndex + pageSize, filteredPolicies.length)}
+              </strong>{" "}
+              de <strong>{filteredPolicies.length}</strong>
+            </span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value) as 5 | 10 | 15);
+                setCurrentPage(1);
+              }}
+              aria-label="Itens por página"
+              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-700"
+            >
+              <option value={5}>5 por página</option>
+              <option value={10}>10 por página</option>
+              <option value={15}>15 por página</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="px-2 text-xs font-medium text-slate-700">
+              Página {safePage} de {totalPages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
 
       {historyCondo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
@@ -1386,6 +1527,47 @@ export function InsuranceManager({
                     required
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="edit-ins-broker-type" className="text-xs">
+                    Contratação / Corretora
+                  </Label>
+                  <select
+                    id="edit-ins-broker-type"
+                    name="broker_type"
+                    value={editBrokerType}
+                    onChange={(e) => {
+                      const next = e.target.value as BrokerOrigin | "";
+                      setEditBrokerType(next);
+                      if (next !== "corretora") setEditBrokerName("");
+                    }}
+                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                  >
+                    <option value="">Não informado</option>
+                    <option value="corretora">Corretora</option>
+                    <option value="condominio">Condomínio (conta própria)</option>
+                    <option value="sindico">Síndico (conta própria)</option>
+                  </select>
+                </div>
+
+                {editBrokerType === "corretora" && (
+                  <div className="space-y-1">
+                    <Label htmlFor="edit-ins-broker-name" className="text-xs">
+                      Nome da Corretora
+                    </Label>
+                    <Input
+                      id="edit-ins-broker-name"
+                      name="broker_name"
+                      value={editBrokerName}
+                      onChange={(e) => setEditBrokerName(e.target.value)}
+                      placeholder="Ex.: Porto Corretora"
+                      className="h-9"
+                      required
+                    />
+                  </div>
+                )}
               </div>
 
               {(editSuggestedInst !== null || editInstallmentValue > 0) && (

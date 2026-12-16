@@ -9,6 +9,7 @@ import {
 import { upsertNotificationRule } from "@/src/services/settings.service";
 import { createCourier } from "@/src/services/shipments.service";
 import {
+  changeOwnPassword,
   createUserAccount,
   deleteUserAccount,
   toggleUserAccountActive,
@@ -131,4 +132,11 @@ export async function deleteUserAccountAction(id: string) {
     revalidatePath("/expedicao");
   }
   return res;
+}
+
+export async function changeOwnPasswordAction(formData: FormData) {
+  return changeOwnPassword({
+    password: String(formData.get("password") ?? ""),
+    confirmPassword: String(formData.get("confirmPassword") ?? ""),
+  });
 }

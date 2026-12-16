@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import {
+  KeyRound,
   Pencil,
   Plus,
   Power,
@@ -14,6 +15,7 @@ import {
 import type { AppRole } from "@/src/lib/database.types";
 import type { UserAccountRow } from "@/src/services/users.service";
 import {
+  changeOwnPasswordAction,
   createUserAccountAction,
   deleteUserAccountAction,
   toggleUserAccountActiveAction,
@@ -54,6 +56,7 @@ export function AccountsManager({
     "todos",
   );
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   const [editing, setEditing] = useState<UserAccountRow | null>(null);
   const [feedback, setFeedback] = useState<{
     type: "ok" | "error";
@@ -85,6 +88,27 @@ export function AccountsManager({
     return [...list].sort((a, b) => {
       if (a.active !== b.active) return a.active ? -1 : 1;
       return a.full_name.localeCompare(b.full_name, "pt-BR");
+    });
+  }
+
+  function handleChangeOwnPassword(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fd = new FormData(form);
+    setFeedback(null);
+
+    startTransition(async () => {
+      const res = await changeOwnPasswordAction(fd);
+      if (!res.ok) {
+        setFeedback({
+          type: "error",
+          text: res.error ?? "Não foi possível alterar a senha.",
+        });
+        return;
+      }
+      form.reset();
+      setShowChangePassword(false);
+      setFeedback({ type: "ok", text: "Sua senha foi alterada com sucesso." });
     });
   }
 
@@ -234,6 +258,15 @@ export function AccountsManager({
               className="h-9 pl-9 text-sm"
             />
           </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setShowChangePassword(true)}
+          >
+            <KeyRound className="h-4 w-4" />
+            Alterar Minha Senha
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -540,6 +573,74 @@ export function AccountsManager({
           </table>
         </div>
       </Card>
+
+      {/* Modal Alterar Própria Senha */}
+      {showChangePassword && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setShowChangePassword(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-neutral-200 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-neutral-100 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#ea4c00]" />
+                <h3 className="text-base font-semibold text-neutral-900">
+                  Alterar Minha Senha
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePassword(false)}
+                className="rounded-md p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangeOwnPassword} className="space-y-4 p-5">
+              <div className="space-y-1">
+                <Label htmlFor="own-new-pass">Nova senha *</Label>
+                <Input
+                  id="own-new-pass"
+                  name="password"
+                  type="password"
+                  minLength={6}
+                  placeholder="Mín. 6 caracteres"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="own-confirm-pass">Confirmar nova senha *</Label>
+                <Input
+                  id="own-confirm-pass"
+                  name="confirmPassword"
+                  type="password"
+                  minLength={6}
+                  placeholder="Repita a nova senha"
+                  required
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-neutral-100 pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowChangePassword(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" disabled={isPending}>
+                  {isPending ? "Salvando..." : "Atualizar Senha"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Edição */}
       {editing && (

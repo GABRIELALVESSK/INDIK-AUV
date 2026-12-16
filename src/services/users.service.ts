@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
+import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import type { ServiceResult } from "@/src/services/condominium.service";
 import type { AppRole } from "@/src/lib/database.types";
@@ -319,6 +320,50 @@ export async function deleteUserAccount(
       id,
       error: authErr.message,
     });
+  }
+
+  return { ok: true, data: null };
+}
+
+const changeOwnPasswordSchema = z
+  .object({
+    password: z
+      .string()
+      .min(6, "A nova senha deve ter no mínimo 6 caracteres.")
+      .max(128, "A senha é muito longa."),
+    confirmPassword: z.string(),
+  })
+  .refine((d) => d.password === d.confirmPassword, {
+    message: "As senhas não coincidem.",
+    path: ["confirmPassword"],
+  });
+
+export async function changeOwnPassword(rawInput: {
+  password: string;
+  confirmPassword: string;
+}): Promise<ServiceResult<null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+
+  const parsed = changeOwnPasswordSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Senha inválida.",
+    };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.auth.updateUser({
+    password: parsed.data.password,
+  });
+
+  if (error) {
+    logger.error("Erro ao alterar própria senha", {
+      userId: session.userId,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível alterar a sua senha." };
   }
 
   return { ok: true, data: null };

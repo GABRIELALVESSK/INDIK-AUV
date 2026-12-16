@@ -92,6 +92,25 @@ export function QuotasManager({
   const [createDueDate, setCreateDueDate] = useState(todayIso);
 
   const activeCondos = condominiums.filter((c) => c.active);
+
+  function getPresetForCondo(condoId: string, ym: string): {
+    qty: number;
+    dueDate: string;
+  } {
+    const previous = items
+      .filter((i) => i.condominium_id === condoId)
+      .sort((a, b) => b.reference_month.localeCompare(a.reference_month))[0];
+
+    if (!previous) {
+      return { qty: 1, dueDate: todayIso };
+    }
+    const day = previous.due_date.slice(8, 10) || "10";
+    return {
+      qty: previous.expected_qty || previous.received_qty || 1,
+      dueDate: `${ym}-${day}`,
+    };
+  }
+
   const monthItems = items.filter((i) => i.reference_month === selectedMonth);
   const recordByCondo = new Map(
     monthItems.map((r) => [r.condominium_id, r]),
@@ -638,7 +657,10 @@ export function QuotasManager({
                     defaultValue={
                       modalTarget.record
                         ? modalTarget.record.received_qty
-                        : 1
+                        : getPresetForCondo(
+                            modalTarget.condominiumId,
+                            selectedMonth,
+                          ).qty
                     }
                     className="h-9"
                     required
@@ -653,7 +675,13 @@ export function QuotasManager({
                     id="edit-q-due"
                     name="due_date"
                     type="date"
-                    defaultValue={modalTarget.record?.due_date ?? todayIso}
+                    defaultValue={
+                      modalTarget.record?.due_date ??
+                      getPresetForCondo(
+                        modalTarget.condominiumId,
+                        selectedMonth,
+                      ).dueDate
+                    }
                     className="h-9"
                     required
                   />
