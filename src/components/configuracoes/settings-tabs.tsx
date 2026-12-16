@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, Building2, Mail, Truck, Users } from "lucide-react";
+import { Building2, Mail, Truck, Users } from "lucide-react";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { CourierOption } from "@/src/services/shipments.service";
 import type { ReportRecipientRow } from "@/src/services/report.service";
@@ -14,11 +14,10 @@ import { RecipientsManager } from "@/src/components/configuracoes/recipients-man
 import { NotificationRulesManager } from "@/src/components/configuracoes/notification-rules-manager";
 
 type SettingsTab =
-  | "condominios"
   | "contas"
+  | "condominios"
   | "entregadores"
-  | "destinatarios"
-  | "avisos";
+  | "destinatarios";
 
 interface SettingsTabsProps {
   initialCondominiums: CondominiumRow[];
@@ -39,7 +38,7 @@ export function SettingsTabs({
   canManageCondos,
   currentUserId,
 }: SettingsTabsProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("condominios");
+  const [activeTab, setActiveTab] = useState<SettingsTab>("contas");
 
   const tabs: Array<{
     key: SettingsTab;
@@ -48,16 +47,16 @@ export function SettingsTabs({
     count?: number;
   }> = [
     {
-      key: "condominios",
-      label: "Condomínios",
-      icon: Building2,
-      count: initialCondominiums.length,
-    },
-    {
       key: "contas",
       label: "Contas",
       icon: Users,
       count: initialAccounts.length,
+    },
+    {
+      key: "condominios",
+      label: "Condomínios",
+      icon: Building2,
+      count: initialCondominiums.length,
     },
     {
       key: "entregadores",
@@ -67,20 +66,15 @@ export function SettingsTabs({
     },
     {
       key: "destinatarios",
-      label: "Destinatários",
+      label: "Destinatários & Avisos",
       icon: Mail,
       count: initialRecipients.length,
-    },
-    {
-      key: "avisos",
-      label: "Regras de Avisos",
-      icon: Bell,
     },
   ];
 
   return (
     <div className="space-y-4">
-      <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-wrap">
+      <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white p-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-wrap sm:p-3">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -99,7 +93,7 @@ export function SettingsTabs({
               {tab.label}
               {tab.count !== undefined && (
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
                     active
                       ? "bg-white/20 text-white"
                       : "bg-slate-100 text-slate-700"
@@ -113,30 +107,33 @@ export function SettingsTabs({
         })}
       </div>
 
-      {activeTab === "condominios" && (
-        <CondominiumsManager
-          initialItems={initialCondominiums}
-          canManage={canManageCondos}
-        />
-      )}
-
       {activeTab === "contas" && (
         <AccountsManager
           initialAccounts={initialAccounts}
           currentUserId={currentUserId}
         />
       )}
-
+      {activeTab === "condominios" && (
+        <CondominiumsManager
+          initialItems={initialCondominiums}
+          canManage={canManageCondos}
+        />
+      )}
       {activeTab === "entregadores" && (
         <CouriersManager initialCouriers={initialCouriers} />
       )}
-
       {activeTab === "destinatarios" && (
-        <RecipientsManager initialRecipients={initialRecipients} />
-      )}
-
-      {activeTab === "avisos" && (
-        <NotificationRulesManager initialRules={initialRules} />
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <div className="min-w-0 xl:col-span-6">
+            <RecipientsManager
+              initialRecipients={initialRecipients}
+              accounts={initialAccounts}
+            />
+          </div>
+          <div className="min-w-0 xl:col-span-6">
+            <NotificationRulesManager initialRules={initialRules} />
+          </div>
+        </div>
       )}
     </div>
   );

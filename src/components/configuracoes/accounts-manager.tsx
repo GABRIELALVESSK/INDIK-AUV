@@ -7,11 +7,13 @@ import {
   Plus,
   Power,
   Search,
+  ShieldCheck,
   Trash2,
   UserCheck,
   Users,
   X,
 } from "lucide-react";
+import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import type { AppRole } from "@/src/lib/database.types";
 import type { UserAccountRow } from "@/src/services/users.service";
 import {
@@ -42,6 +44,13 @@ const ROLE_LABEL_MAP: Record<AppRole, string> = {
   seguros: "Seguros",
   entregador: "Entregador",
 };
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "US";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
 export function AccountsManager({
   initialAccounts,
@@ -224,10 +233,53 @@ export function AccountsManager({
     });
   }
 
+  const activePct =
+    accounts.length > 0
+      ? Math.round((activeCount / accounts.length) * 100)
+      : 0;
+  const leadersCount = accounts.filter(
+    (a) => a.active && (a.role === "admin" || a.role === "gestor"),
+  ).length;
+  const selfAccount = accounts.find((a) => a.id === currentUserId);
+
   return (
     <div className="space-y-4">
+      <BentoKpiGrid
+        items={[
+          {
+            label: "Total de Contas",
+            value: accounts.length,
+            hint: `${inactiveCount} inativa(s)`,
+            icon: Users,
+            tone: "slate",
+          },
+          {
+            label: "Contas Ativas",
+            value: activeCount,
+            hint: `${activePct}% da equipe ativa`,
+            icon: UserCheck,
+            tone: "orange",
+            progressPct: activePct,
+          },
+          {
+            label: "Admins & Gestores",
+            value: leadersCount,
+            hint: "Acesso administrativo",
+            icon: ShieldCheck,
+            tone: "emerald",
+          },
+          {
+            label: "Sua Sessão",
+            value: selfAccount ? ROLE_LABEL_MAP[selfAccount.role] : "Conectado",
+            hint: selfAccount?.email ?? "Conta autenticada",
+            icon: KeyRound,
+            tone: "amber",
+          },
+        ]}
+      />
+
       {/* Barra superior: filtros + busca + botão Nova Conta */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
@@ -235,33 +287,40 @@ export function AccountsManager({
               { key: "ativos", label: `Ativos (${activeCount})` },
               { key: "inativos", label: `Inativos (${inactiveCount})` },
             ] as const
-          ).map((f) => (
-            <Button
-              key={f.key}
-              type="button"
-              size="sm"
-              variant={statusFilter === f.key ? "default" : "outline"}
-              onClick={() => setStatusFilter(f.key)}
-            >
-              {f.label}
-            </Button>
-          ))}
+          ).map((f) => {
+            const active = statusFilter === f.key;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setStatusFilter(f.key)}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  active
+                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
+                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
+                }`}
+              >
+                {f.label}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
           <div className="relative flex-1 sm:w-64 sm:flex-initial">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Buscar por nome, e-mail..."
-              className="h-9 pl-9 text-sm"
+              className="h-9 pl-10 text-xs sm:text-sm"
             />
           </div>
           <Button
             type="button"
             size="sm"
             variant="outline"
+            className="h-9"
             onClick={() => setShowChangePassword(true)}
           >
             <KeyRound className="h-4 w-4" />
@@ -270,6 +329,7 @@ export function AccountsManager({
           <Button
             type="button"
             size="sm"
+            className="h-9"
             variant={showCreateForm ? "outline" : "default"}
             onClick={() => setShowCreateForm((v) => !v)}
           >
@@ -463,20 +523,20 @@ export function AccountsManager({
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-neutral-200 bg-neutral-50/70 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
-                <th className="px-4 py-2.5">Nome</th>
-                <th className="px-4 py-2.5">E-mail</th>
-                <th className="px-4 py-2.5">Perfil</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5 text-right">Ações</th>
+              <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <th className="px-4 py-3">Usuário</th>
+                <th className="px-4 py-3">E-mail</th>
+                <th className="px-4 py-3">Perfil</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-100">
+            <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
                   <td
                     colSpan={5}
-                    className="px-4 py-8 text-center text-sm text-neutral-500"
+                    className="px-4 py-8 text-center text-xs text-slate-400"
                   >
                     Nenhuma conta encontrada.
                   </td>
@@ -487,19 +547,28 @@ export function AccountsManager({
                   return (
                     <tr
                       key={acc.id}
-                      className={`hover:bg-neutral-50/60 ${
-                        !acc.active ? "bg-slate-50/60 text-neutral-500" : ""
+                      className={`transition-colors hover:bg-orange-50/25 ${
+                        !acc.active ? "bg-slate-50/60 text-slate-500" : ""
                       }`}
                     >
-                      <td className="px-4 py-2.5 font-medium text-neutral-900">
-                        {acc.full_name}
-                        {isSelf && (
-                          <span className="ml-1.5 text-xs font-normal text-orange-600">
-                            (Você)
-                          </span>
-                        )}
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#fff4ed] text-[11px] font-bold text-[#ea4c00] ring-1 ring-orange-200/70">
+                            {getInitials(acc.full_name)}
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-xs font-semibold text-slate-900 sm:text-sm">
+                              {acc.full_name}
+                            </span>
+                            {isSelf && (
+                              <span className="ml-1.5 rounded-full bg-[#fff4ed] px-1.5 py-0.5 text-[10px] font-semibold text-[#ea4c00]">
+                                Você
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </td>
-                      <td className="px-4 py-2.5 text-neutral-600">
+                      <td className="px-4 py-3 text-xs text-slate-600">
                         {acc.email}
                       </td>
                       <td className="px-4 py-2.5">
