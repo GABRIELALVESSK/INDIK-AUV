@@ -121,6 +121,13 @@ export type Database = {
           external_code: string | null;
           units_count: number | null;
           default_visit_time: string | null;
+          sindico_name: string | null;
+          sindico_cpf: string | null;
+          sindico_email: string | null;
+          sindico_phone: string | null;
+          sindico_term_start: string | null;
+          sindico_term_end: string | null;
+          sindico_is_professional: boolean;
           active: boolean;
           created_at: string;
           updated_at: string;
@@ -138,6 +145,13 @@ export type Database = {
           external_code?: string | null;
           units_count?: number | null;
           default_visit_time?: string | null;
+          sindico_name?: string | null;
+          sindico_cpf?: string | null;
+          sindico_email?: string | null;
+          sindico_phone?: string | null;
+          sindico_term_start?: string | null;
+          sindico_term_end?: string | null;
+          sindico_is_professional?: boolean;
           active?: boolean;
           created_by?: string | null;
           deleted_at?: string | null;
@@ -151,7 +165,59 @@ export type Database = {
           external_code?: string | null;
           units_count?: number | null;
           default_visit_time?: string | null;
+          sindico_name?: string | null;
+          sindico_cpf?: string | null;
+          sindico_email?: string | null;
+          sindico_phone?: string | null;
+          sindico_term_start?: string | null;
+          sindico_term_end?: string | null;
+          sindico_is_professional?: boolean;
           active?: boolean;
+          deleted_at?: string | null;
+        }
+      >;
+      condominium_council_members: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          condominium_id: string;
+          name: string;
+          role: string;
+          cpf: string | null;
+          email: string | null;
+          phone: string | null;
+          term_start: string | null;
+          term_end: string | null;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          condominium_id: string;
+          name: string;
+          role: string;
+          cpf?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          term_start?: string | null;
+          term_end?: string | null;
+          notes?: string | null;
+          created_by?: string | null;
+          deleted_at?: string | null;
+        },
+        {
+          name?: string;
+          role?: string;
+          cpf?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          term_start?: string | null;
+          term_end?: string | null;
+          notes?: string | null;
           deleted_at?: string | null;
         }
       >;

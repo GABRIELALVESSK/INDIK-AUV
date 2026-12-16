@@ -96,31 +96,6 @@ export default async function DashboardHomePage() {
             Total de {totalCondos} cadastrados na organização
           </CardContent>
         </Card>
-
-        <Card className="border-l-4 border-l-[#4d4d4d]">
-          <CardHeader className="pb-2">
-            <CardDescription>Segurança Multiempresa</CardDescription>
-            <CardTitle className="flex items-center gap-2 text-lg text-[#262626]">
-              <ShieldCheck className="h-5 w-5 text-[#ea4c00]" />
-              RLS Ativo
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-neutral-500">
-            Dados isolados por organização no Postgres
-          </CardContent>
-        </Card>
-
-        <Card className="border-l-4 border-l-[#ea4c00]/60">
-          <CardHeader className="pb-2">
-            <CardDescription>Relatório Diário</CardDescription>
-            <CardTitle className="text-lg text-[#262626]">
-              18:00 (Brasília)
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-neutral-500">
-            Resumo automático da triagem enviado aos gestores
-          </CardContent>
-        </Card>
       </div>
 
       <div className="space-y-3">

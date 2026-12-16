@@ -4,8 +4,14 @@ import type { Database } from "@/src/lib/database.types";
 import {
   condominiumInputSchema,
   condominiumUpdateSchema,
+  councilMemberInputSchema,
+  councilMemberUpdateSchema,
+  sindicoUpdateSchema,
   type CondominiumInput,
   type CondominiumUpdateInput,
+  type CouncilMemberInput,
+  type CouncilMemberUpdateInput,
+  type SindicoUpdateInput,
 } from "@/src/schemas/condominium.schema";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { logger } from "@/src/lib/logger";
@@ -13,6 +19,9 @@ import { ensureCondominiumFoldersInNextcloud } from "@/src/lib/nextcloud";
 
 export type CondominiumRow =
   Database["public"]["Tables"]["condominiums"]["Row"];
+
+export type CouncilMemberRow =
+  Database["public"]["Tables"]["condominium_council_members"]["Row"];
 
 export interface ServiceResult<T> {
   ok: boolean;
@@ -291,6 +300,7 @@ export interface CondominiumDossier {
     status: string;
     notes: string | null;
   }>;
+  councilMembers: CouncilMemberRow[];
 }
 
 export async function getCondominiumDossier(
@@ -302,7 +312,7 @@ export async function getCondominiumDossier(
   }
 
   const supabase = await createSupabaseServerClient();
-  const [triageRes, insRes, quotaRes, bsRes, asRes] = await Promise.all([
+  const [triageRes, insRes, quotaRes, bsRes, asRes, councilRes] = await Promise.all([
     supabase
       .from("documents")
       .select("id, type, received_on, due_date, amount, status, notes, triage_batches(status)")
@@ -334,6 +344,13 @@ export async function getCondominiumDossier(
       .eq("condominium_id", condominiumId)
       .is("deleted_at", null)
       .order("assembly_date", { ascending: false }),
+    supabase
+      .from("condominium_council_members")
+      .select("*")
+      .eq("condominium_id", condominiumId)
+      .is("deleted_at", null)
+      .order("role", { ascending: true })
+      .order("name", { ascending: true }),
   ]);
 
   if (
@@ -392,6 +409,176 @@ export async function getCondominiumDossier(
       quotas: quotaRes.data ?? [],
       balanceSheets: bsRes.data ?? [],
       assemblies: asRes.data ?? [],
+      councilMembers: councilRes.error ? [] : (councilRes.data ?? []),
     },
   };
+}
+
+export async function createCouncilMember(
+  rawInput: CouncilMemberInput,
+): Promise<ServiceResult<CouncilMemberRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+  if (!MANAGER_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para gerenciar conselheiros.",
+    };
+  }
+
+  const parsed = councilMemberInputSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados do conselheiro inválidos.",
+    };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("condominium_council_members")
+    .insert({
+      organization_id: session.organization.id,
+      created_by: session.userId,
+      ...parsed.data,
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    logger.error("Erro ao cadastrar conselheiro", {
+      organizationId: session.organization.id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível cadastrar o conselheiro." };
+  }
+
+  return { ok: true, data };
+}
+
+export async function updateCouncilMember(
+  rawInput: CouncilMemberUpdateInput,
+): Promise<ServiceResult<CouncilMemberRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+  if (!MANAGER_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para gerenciar conselheiros.",
+    };
+  }
+
+  const parsed = councilMemberUpdateSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados do conselheiro inválidos.",
+    };
+  }
+
+  const { id, condominium_id: _condominiumId, ...fields } = parsed.data;
+  void _condominiumId;
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("condominium_council_members")
+    .update(fields)
+    .eq("id", id)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error) {
+    logger.error("Erro ao atualizar conselheiro", {
+      organizationId: session.organization.id,
+      id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível atualizar o conselheiro." };
+  }
+
+  return { ok: true, data };
+}
+
+export async function softDeleteCouncilMember(
+  id: string,
+): Promise<ServiceResult<null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+  if (!MANAGER_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para remover conselheiros.",
+    };
+  }
+
+  const supabase = createSupabaseAdminClient();
+  const { error } = await supabase
+    .from("condominium_council_members")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null);
+
+  if (error) {
+    logger.error("Erro ao remover conselheiro", {
+      organizationId: session.organization.id,
+      id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível remover o conselheiro." };
+  }
+
+  return { ok: true, data: null };
+}
+
+export async function updateCondominiumSindico(
+  rawInput: SindicoUpdateInput,
+): Promise<ServiceResult<CondominiumRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+  if (!MANAGER_ROLES.has(session.profile.role)) {
+    return {
+      ok: false,
+      error: "Seu perfil não tem permissão para alterar o síndico.",
+    };
+  }
+
+  const parsed = sindicoUpdateSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados do síndico inválidos.",
+    };
+  }
+
+  const { condominium_id, ...fields } = parsed.data;
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("condominiums")
+    .update(fields)
+    .eq("id", condominium_id)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error) {
+    logger.error("Erro ao atualizar síndico do condomínio", {
+      organizationId: session.organization.id,
+      condominiumId: condominium_id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível atualizar o síndico." };
+  }
+
+  return { ok: true, data };
 }

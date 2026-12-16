@@ -9,6 +9,7 @@ import {
   upsertBalanceSheet,
   upsertQuotaControl,
 } from "@/src/services/operations.service";
+import { updateCondominiumSindico } from "@/src/services/condominium.service";
 import type {
   AssemblyStatus,
   AssemblyType,
@@ -91,8 +92,9 @@ export async function updateAssemblyAction(
   assemblyId: string,
   formData: FormData,
 ) {
+  const condominiumId = String(formData.get("condominium_id") ?? "");
   const res = await updateAssembly(assemblyId, {
-    condominium_id: String(formData.get("condominium_id") ?? ""),
+    condominium_id: condominiumId,
     type: String(formData.get("type") ?? "AGO") as AssemblyType,
     assembly_date: String(formData.get("assembly_date") ?? ""),
     notice_deadline: String(formData.get("notice_deadline") ?? ""),
@@ -103,7 +105,38 @@ export async function updateAssemblyAction(
     notes: String(formData.get("notes") ?? "") || null,
     minutes_text: String(formData.get("minutes_text") ?? "").trim() || null,
   });
-  if (res.ok) revalidatePath("/assembleias");
+
+  if (!res.ok) return res;
+
+  if (formData.get("sindico_changed") === "true" && condominiumId) {
+    const sindicoRes = await updateCondominiumSindico({
+      condominium_id: condominiumId,
+      sindico_name: String(formData.get("sindico_name") ?? "") || null,
+      sindico_cpf: String(formData.get("sindico_cpf") ?? "") || null,
+      sindico_email: String(formData.get("sindico_email") ?? "") || null,
+      sindico_phone: String(formData.get("sindico_phone") ?? "") || null,
+      sindico_term_start: String(formData.get("sindico_term_start") ?? "") || null,
+      sindico_term_end: String(formData.get("sindico_term_end") ?? "") || null,
+      sindico_is_professional:
+        formData.get("sindico_is_professional") === "true",
+    });
+
+    if (!sindicoRes.ok) {
+      revalidatePath("/assembleias");
+      return {
+        ok: false,
+        error:
+          sindicoRes.error ??
+          "Assembleia salva, mas não foi possível atualizar os dados do síndico.",
+      };
+    }
+
+    revalidatePath("/condominios");
+    revalidatePath("/configuracoes");
+    revalidatePath("/");
+  }
+
+  revalidatePath("/assembleias");
   return res;
 }
 

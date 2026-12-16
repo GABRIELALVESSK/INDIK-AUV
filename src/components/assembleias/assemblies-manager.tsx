@@ -13,6 +13,7 @@ import {
   Plus,
   Trash2,
   Upload,
+  UserCheck,
   Video,
   X,
 } from "lucide-react";
@@ -31,15 +32,19 @@ import { Label } from "@/src/components/ui/label";
 
 type StatusFilter = "todos" | "agendada" | "realizada" | "cancelada" | "restantes";
 
-function addOneYearIso(isoDate: string): string {
+function addYearsIso(isoDate: string, years: number): string {
   const [y, m, d] = isoDate.split("-").map(Number);
   if (!y || !m || !d) return isoDate;
-  const dt = new Date(Date.UTC(y + 1, m - 1, 1));
+  const dt = new Date(Date.UTC(y + years, m - 1, 1));
   const lastDay = new Date(
     Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0),
   ).getUTCDate();
   dt.setUTCDate(Math.min(d, lastDay));
   return dt.toISOString().slice(0, 10);
+}
+
+function addOneYearIso(isoDate: string): string {
+  return addYearsIso(isoDate, 1);
 }
 
 function subtractDaysIso(isoDate: string, days: number): string {
@@ -167,8 +172,55 @@ export function AssembliesManager({
   const [createNoticeDate, setCreateNoticeDate] = useState(todayIso);
   const [createAssemblyDate, setCreateAssemblyDate] = useState(todayIso);
   const [createConvocationFile, setCreateConvocationFile] = useState<File | null>(null);
+  const [condoList, setCondoList] = useState<CondominiumRow[]>(condominiums);
   const [editConvocationFile, setEditConvocationFile] = useState<File | null>(null);
   const [editMinutesFile, setEditMinutesFile] = useState<File | null>(null);
+  const [editStatus, setEditStatus] = useState<"agendada" | "realizada" | "cancelada">("agendada");
+  const [editCondoId, setEditCondoId] = useState("");
+  const [editAssemblyDate, setEditAssemblyDate] = useState("");
+  const [sindicoElectionEnabled, setSindicoElectionEnabled] = useState(false);
+  const [sindicoName, setSindicoName] = useState("");
+  const [sindicoIsProfessional, setSindicoIsProfessional] = useState(false);
+  const [sindicoCpf, setSindicoCpf] = useState("");
+  const [sindicoPhone, setSindicoPhone] = useState("");
+  const [sindicoEmail, setSindicoEmail] = useState("");
+  const [sindicoTermStart, setSindicoTermStart] = useState("");
+  const [sindicoTermEnd, setSindicoTermEnd] = useState("");
+
+  function loadSindicoFromCondo(condoId: string, assemblyDate: string, clearPerson = false) {
+    const condo = condoList.find((c) => c.id === condoId);
+    if (clearPerson || !condo) {
+      setSindicoName("");
+      setSindicoIsProfessional(false);
+      setSindicoCpf("");
+      setSindicoPhone("");
+      setSindicoEmail("");
+    } else {
+      setSindicoName(condo.sindico_name ?? "");
+      setSindicoIsProfessional(Boolean(condo.sindico_is_professional));
+      setSindicoCpf(condo.sindico_cpf ?? "");
+      setSindicoPhone(condo.sindico_phone ?? "");
+      setSindicoEmail(condo.sindico_email ?? "");
+    }
+    const start = assemblyDate || todayIso;
+    setSindicoTermStart(start);
+    setSindicoTermEnd(addYearsIso(start, 1));
+  }
+
+  function openEditModal(row: AssemblyRow, openElection = false) {
+    const normalizedStatus =
+      row.status === "cancelada"
+        ? "cancelada"
+        : row.status === "realizada"
+          ? "realizada"
+          : "agendada";
+    setEditingAssembly(row);
+    setEditStatus(normalizedStatus);
+    setEditCondoId(row.condominium_id);
+    setEditAssemblyDate(row.assembly_date);
+    setSindicoElectionEnabled(openElection);
+    loadSindicoFromCondo(row.condominium_id, row.assembly_date, false);
+  }
 
   async function uploadAssemblyFile(
     assemblyId: string,
@@ -351,6 +403,20 @@ export function AssembliesManager({
     fd.set("notes", formatAssemblyNotes(rep, time, obs));
     fd.set("minutes_text", String(rawFd.get("minutes_text") ?? ""));
 
+    if (sindicoElectionEnabled) {
+      fd.set("sindico_changed", "true");
+      fd.set("sindico_name", sindicoName);
+      fd.set(
+        "sindico_is_professional",
+        sindicoIsProfessional ? "true" : "false",
+      );
+      fd.set("sindico_cpf", sindicoCpf);
+      fd.set("sindico_phone", sindicoPhone);
+      fd.set("sindico_email", sindicoEmail);
+      fd.set("sindico_term_start", sindicoTermStart);
+      fd.set("sindico_term_end", sindicoTermEnd);
+    }
+
     setFeedback(null);
 
     startTransition(async () => {
@@ -436,6 +502,20 @@ export function AssembliesManager({
     fd.set("notes", formatAssemblyNotes(rep, time, obs));
     fd.set("minutes_text", String(rawFd.get("minutes_text") ?? ""));
 
+    if (sindicoElectionEnabled) {
+      fd.set("sindico_changed", "true");
+      fd.set("sindico_name", sindicoName);
+      fd.set(
+        "sindico_is_professional",
+        sindicoIsProfessional ? "true" : "false",
+      );
+      fd.set("sindico_cpf", sindicoCpf);
+      fd.set("sindico_phone", sindicoPhone);
+      fd.set("sindico_email", sindicoEmail);
+      fd.set("sindico_term_start", sindicoTermStart);
+      fd.set("sindico_term_end", sindicoTermEnd);
+    }
+
     setFeedback(null);
 
     startTransition(async () => {
@@ -485,7 +565,25 @@ export function AssembliesManager({
         }
       }
 
-      const condo = condominiums.find((c) => c.id === updatedRow.condominium_id);
+      const condo = condoList.find((c) => c.id === updatedRow.condominium_id);
+      if (sindicoElectionEnabled) {
+        setCondoList((prev) =>
+          prev.map((c) =>
+            c.id === updatedRow.condominium_id
+              ? {
+                  ...c,
+                  sindico_name: sindicoName.trim() || null,
+                  sindico_is_professional: sindicoIsProfessional,
+                  sindico_cpf: sindicoCpf.trim() || null,
+                  sindico_phone: sindicoPhone.trim() || null,
+                  sindico_email: sindicoEmail.trim().toLowerCase() || null,
+                  sindico_term_start: sindicoTermStart || null,
+                  sindico_term_end: sindicoTermEnd || null,
+                }
+              : c,
+          ),
+        );
+      }
       setItems((prev) =>
         prev
           .map((item) =>
@@ -501,13 +599,16 @@ export function AssembliesManager({
       );
       setEditConvocationFile(null);
       setEditMinutesFile(null);
+      setSindicoElectionEnabled(false);
       setEditingAssembly(null);
       setFeedback({
         type: uploadErrors.length > 0 ? "error" : "ok",
         text:
           uploadErrors.length > 0
             ? `Assembleia atualizada, mas houve erro no envio: ${uploadErrors.join("; ")}`
-            : "Assembleia atualizada com sucesso.",
+            : sindicoElectionEnabled
+              ? "Assembleia e dados do síndico atualizados em todo o sistema."
+              : "Assembleia atualizada com sucesso.",
       });
     });
   }
@@ -1362,9 +1463,21 @@ export function AssembliesManager({
                           >
                             <History className="h-4 w-4" />
                           </button>
+                          {effectiveStatus === "realizada" && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(row, true)}
+                              disabled={isPending}
+                              title="Registrar eleição / alteração de síndico"
+                              className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-orange-700 bg-orange-50 transition-colors hover:bg-orange-100"
+                            >
+                              <UserCheck className="h-3.5 w-3.5" />
+                              <span className="hidden sm:inline">Síndico</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setEditingAssembly(row)}
+                            onClick={() => openEditModal(row, false)}
                             disabled={isPending}
                             title="Editar assembleia"
                             className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-orange-50 hover:text-orange-600"
@@ -1549,11 +1662,15 @@ export function AssembliesManager({
                 <select
                   id="edit-as-condo"
                   name="condominium_id"
-                  defaultValue={editingAssembly.condominium_id}
+                  value={editCondoId}
+                  onChange={(e) => {
+                    setEditCondoId(e.target.value);
+                    loadSindicoFromCondo(e.target.value, editAssemblyDate, false);
+                  }}
                   required
                   className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
                 >
-                  {condominiums.map((c) => (
+                  {condoList.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
@@ -1599,13 +1716,17 @@ export function AssembliesManager({
                   <select
                     id="edit-as-status"
                     name="status"
-                    defaultValue={
-                      editingAssembly.status === "cancelada"
-                        ? "cancelada"
-                        : editingAssembly.status === "realizada"
-                          ? "realizada"
-                          : "agendada"
-                    }
+                    value={editStatus}
+                    onChange={(e) => {
+                      const next = e.target.value as
+                        | "agendada"
+                        | "realizada"
+                        | "cancelada";
+                      setEditStatus(next);
+                      if (next !== "realizada") {
+                        setSindicoElectionEnabled(false);
+                      }
+                    }}
                     className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
                   >
                     <option value="agendada">Agendada</option>
@@ -1638,7 +1759,8 @@ export function AssembliesManager({
                     id="edit-as-date"
                     name="assembly_date"
                     type="date"
-                    defaultValue={editingAssembly.assembly_date}
+                    value={editAssemblyDate}
+                    onChange={(e) => setEditAssemblyDate(e.target.value)}
                     className="h-9"
                     required
                   />
@@ -1801,6 +1923,216 @@ export function AssembliesManager({
                   )}
                 </div>
               </div>
+
+              {/* Eleição / Alteração de Síndico (disponível em assembleias realizadas) */}
+              {editStatus === "realizada" && (
+                <div className="space-y-3 rounded-lg border border-orange-200 bg-orange-50/40 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <UserCheck className="h-4 w-4 text-orange-600" />
+                      <div>
+                        <p className="text-xs font-semibold text-slate-900">
+                          Houve eleição ou alteração de síndico?
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Atualiza automaticamente o cadastro do condomínio e os alertas de mandato.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSindicoElectionEnabled(false)}
+                        className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                          !sindicoElectionEnabled
+                            ? "bg-slate-800 text-white"
+                            : "text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        Não houve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSindicoElectionEnabled(true)}
+                        className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                          sindicoElectionEnabled
+                            ? "bg-orange-500 text-white"
+                            : "text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        Sim, atualizar síndico
+                      </button>
+                    </div>
+                  </div>
+
+                  {sindicoElectionEnabled && (
+                    <div className="space-y-3 border-t border-orange-200/70 pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              loadSindicoFromCondo(
+                                editCondoId,
+                                editAssemblyDate,
+                                false,
+                              )
+                            }
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Reeleição (manter atual)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              loadSindicoFromCondo(
+                                editCondoId,
+                                editAssemblyDate,
+                                true,
+                              )
+                            }
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Novo síndico (limpar)
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-500">
+                            Mandato:
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSindicoTermEnd(
+                                addYearsIso(
+                                  sindicoTermStart || editAssemblyDate || todayIso,
+                                  1,
+                                ),
+                              )
+                            }
+                            className="rounded border border-orange-300 bg-white px-2 py-0.5 text-[11px] font-medium text-orange-700 hover:bg-orange-50"
+                          >
+                            +1 ano
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSindicoTermEnd(
+                                addYearsIso(
+                                  sindicoTermStart || editAssemblyDate || todayIso,
+                                  2,
+                                ),
+                              )
+                            }
+                            className="rounded border border-orange-300 bg-white px-2 py-0.5 text-[11px] font-medium text-orange-700 hover:bg-orange-50"
+                          >
+                            +2 anos
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <Label htmlFor="edit-sindico-name" className="text-xs">
+                            Nome do Síndico
+                          </Label>
+                          <Input
+                            id="edit-sindico-name"
+                            value={sindicoName}
+                            onChange={(e) => setSindicoName(e.target.value)}
+                            placeholder="Nome completo"
+                            className="h-9 bg-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="edit-sindico-prof" className="text-xs">
+                            Tipo de Síndico
+                          </Label>
+                          <select
+                            id="edit-sindico-prof"
+                            value={sindicoIsProfessional ? "true" : "false"}
+                            onChange={(e) =>
+                              setSindicoIsProfessional(e.target.value === "true")
+                            }
+                            className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
+                          >
+                            <option value="true">Síndico Profissional</option>
+                            <option value="false">Morador / Não Profissional</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <div className="space-y-1">
+                          <Label htmlFor="edit-sindico-cpf" className="text-xs">
+                            CPF
+                          </Label>
+                          <Input
+                            id="edit-sindico-cpf"
+                            value={sindicoCpf}
+                            onChange={(e) => setSindicoCpf(e.target.value)}
+                            placeholder="000.000.000-00"
+                            className="h-9 bg-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="edit-sindico-phone" className="text-xs">
+                            Telefone
+                          </Label>
+                          <Input
+                            id="edit-sindico-phone"
+                            value={sindicoPhone}
+                            onChange={(e) => setSindicoPhone(e.target.value)}
+                            placeholder="+55 21 99999-9999"
+                            className="h-9 bg-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="edit-sindico-email" className="text-xs">
+                            E-mail
+                          </Label>
+                          <Input
+                            id="edit-sindico-email"
+                            type="email"
+                            value={sindicoEmail}
+                            onChange={(e) => setSindicoEmail(e.target.value)}
+                            placeholder="email@exemplo.com"
+                            className="h-9 bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <Label htmlFor="edit-sindico-start" className="text-xs">
+                            Início do Mandato
+                          </Label>
+                          <Input
+                            id="edit-sindico-start"
+                            type="date"
+                            value={sindicoTermStart}
+                            onChange={(e) => setSindicoTermStart(e.target.value)}
+                            className="h-9 bg-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="edit-sindico-end" className="text-xs">
+                            Eleito até (Término do Mandato)
+                          </Label>
+                          <Input
+                            id="edit-sindico-end"
+                            type="date"
+                            value={sindicoTermEnd}
+                            onChange={(e) => setSindicoTermEnd(e.target.value)}
+                            className="h-9 bg-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <Button

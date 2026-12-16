@@ -3,11 +3,15 @@
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   FolderOpen,
+  Mail,
   Pencil,
+  Phone,
   Plus,
   Power,
   Search,
@@ -25,12 +29,15 @@ import {
   toggleCondominiumActiveAction,
   updateCondominiumAction,
 } from "@/app/(dashboard)/condominios/actions";
+import { SindicoPanel } from "@/src/components/condominios/sindico-panel";
+import { CouncilMembersPanel } from "@/src/components/condominios/council-members-panel";
 import { DOCUMENT_TYPE_LABELS } from "@/src/schemas/triage.schema";
 import {
   formatCnpj,
   formatCurrencyBRL,
   formatDateBR,
 } from "@/src/lib/format";
+import { getSindicoMandateStatus } from "@/src/lib/condominium-format";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -43,12 +50,16 @@ interface CondominiumsManagerProps {
 }
 
 type SortBy = "name" | "code";
+type MandateFilter = "all" | "expired" | "expiring" | "missing";
+type ModalTab = "geral" | "sindico";
 type DossierTab =
   | "triagem"
   | "seguros"
   | "cotas"
   | "balancetes"
-  | "assembleias";
+  | "assembleias"
+  | "sindico"
+  | "conselheiros";
 
 const LOWERCASE_WORDS = new Set(["de", "da", "do", "das", "dos", "e", "em"]);
 const UPPERCASE_WORDS = new Set(["rj", "sp", "mg", "ns", "n.s.", "aa"]);
@@ -92,10 +103,12 @@ export function CondominiumsManager({
 }: CondominiumsManagerProps) {
   const [items, setItems] = useState<CondominiumRow[]>(initialItems);
   const [sortBy, setSortBy] = useState<SortBy>("name");
+  const [mandateFilter, setMandateFilter] = useState<MandateFilter>("all");
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<ModalTab>("geral");
   const [editing, setEditing] = useState<CondominiumRow | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -124,22 +137,56 @@ export function CondominiumsManager({
     });
   }
 
+  const mandateSummary = useMemo(() => {
+    const expired: CondominiumRow[] = [];
+    const expiring: CondominiumRow[] = [];
+    let missing = 0;
+
+    for (const item of items) {
+      if (!item.active) continue;
+      if (!item.sindico_name) {
+        missing += 1;
+        continue;
+      }
+      const status = getSindicoMandateStatus(item.sindico_term_end);
+      if (status.kind === "expired") expired.push(item);
+      else if (status.kind === "expiring") expiring.push(item);
+    }
+
+    return { expired, expiring, missing };
+  }, [items]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = !q
-      ? items
-      : items.filter((item) => {
-          const digits = q.replace(/\D/g, "");
-          const code = getCondoCode(item).toLowerCase();
-          return (
-            item.name.toLowerCase().includes(q) ||
-            getCleanCondoName(item).toLowerCase().includes(q) ||
-            code.includes(q) ||
-            (item.manager_name ?? "").toLowerCase().includes(q) ||
-            (item.manager_email ?? "").toLowerCase().includes(q) ||
-            (digits.length > 0 && (item.cnpj ?? "").includes(digits))
-          );
-        });
+    const list = items.filter((item) => {
+      if (mandateFilter === "expired") {
+        if (!item.active || !item.sindico_name) return false;
+        if (getSindicoMandateStatus(item.sindico_term_end).kind !== "expired") {
+          return false;
+        }
+      } else if (mandateFilter === "expiring") {
+        if (!item.active || !item.sindico_name) return false;
+        if (getSindicoMandateStatus(item.sindico_term_end).kind !== "expiring") {
+          return false;
+        }
+      } else if (mandateFilter === "missing") {
+        if (!item.active || item.sindico_name) return false;
+      }
+
+      if (!q) return true;
+      const digits = q.replace(/\D/g, "");
+      const code = getCondoCode(item).toLowerCase();
+      return (
+        item.name.toLowerCase().includes(q) ||
+        getCleanCondoName(item).toLowerCase().includes(q) ||
+        code.includes(q) ||
+        (item.manager_name ?? "").toLowerCase().includes(q) ||
+        (item.manager_email ?? "").toLowerCase().includes(q) ||
+        (item.sindico_name ?? "").toLowerCase().includes(q) ||
+        (item.sindico_email ?? "").toLowerCase().includes(q) ||
+        (digits.length > 0 && (item.cnpj ?? "").includes(digits))
+      );
+    });
 
     if (sortBy === "code") {
       return [...list].sort((a, b) => {
@@ -154,7 +201,7 @@ export function CondominiumsManager({
     return [...list].sort((a, b) =>
       getCleanCondoName(a).localeCompare(getCleanCondoName(b), "pt-BR"),
     );
-  }, [items, search, sortBy]);
+  }, [items, search, sortBy, mandateFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -163,12 +210,14 @@ export function CondominiumsManager({
 
   function openCreate() {
     setEditing(null);
+    setModalTab("geral");
     setErrorMsg(null);
     setIsModalOpen(true);
   }
 
   function openEdit(row: CondominiumRow) {
     setEditing(row);
+    setModalTab("geral");
     setErrorMsg(null);
     setIsModalOpen(true);
   }
@@ -247,19 +296,144 @@ export function CondominiumsManager({
 
   return (
     <div className="space-y-4">
-      {/* Barra de busca, ordenação e novo condomínio */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-sm">
-          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-          <Input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setCurrentPage(1);
-            }}
-            placeholder="Buscar por código, nome ou CNPJ..."
-            className="h-10 bg-white pl-9 text-sm sm:h-9"
-          />
+      {/* Alertas de mandatos vencidos / próximos do vencimento */}
+      {(mandateSummary.expired.length > 0 || mandateSummary.expiring.length > 0) && (
+        <div className="flex flex-col gap-2.5 sm:flex-row">
+          {mandateSummary.expired.length > 0 && (
+            <div className="flex flex-1 items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/90 px-4 py-3 text-red-900">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <div className="text-xs sm:text-sm">
+                  <span className="font-semibold">
+                    {mandateSummary.expired.length} condomínio(s) com mandato de
+                    síndico vencido
+                  </span>
+                  <div className="mt-0.5 text-xs text-red-700">
+                    {mandateSummary.expired
+                      .slice(0, 4)
+                      .map((c) => getCleanCondoName(c))
+                      .join(", ")}
+                    {mandateSummary.expired.length > 4
+                      ? ` e mais ${mandateSummary.expired.length - 4}`
+                      : ""}
+                  </div>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant={mandateFilter === "expired" ? "default" : "outline"}
+                onClick={() => {
+                  setMandateFilter((prev) =>
+                    prev === "expired" ? "all" : "expired",
+                  );
+                  setCurrentPage(1);
+                }}
+                className={
+                  mandateFilter === "expired"
+                    ? "shrink-0 bg-red-600 text-white hover:bg-red-700"
+                    : "shrink-0 border-red-300 bg-white text-red-700 hover:bg-red-100"
+                }
+              >
+                {mandateFilter === "expired" ? "Mostrar todos" : "Filtrar vencidos"}
+              </Button>
+            </div>
+          )}
+
+          {mandateSummary.expiring.length > 0 && (
+            <div className="flex flex-1 items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-amber-900">
+              <div className="flex items-start gap-2.5">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <div className="text-xs sm:text-sm">
+                  <span className="font-semibold">
+                    {mandateSummary.expiring.length} mandato(s) vencem em até 45
+                    dias
+                  </span>
+                  <div className="mt-0.5 text-xs text-amber-700">
+                    {mandateSummary.expiring
+                      .slice(0, 3)
+                      .map((c) => getCleanCondoName(c))
+                      .join(", ")}
+                    {mandateSummary.expiring.length > 3
+                      ? ` e mais ${mandateSummary.expiring.length - 3}`
+                      : ""}
+                  </div>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant={mandateFilter === "expiring" ? "default" : "outline"}
+                onClick={() => {
+                  setMandateFilter((prev) =>
+                    prev === "expiring" ? "all" : "expiring",
+                  );
+                  setCurrentPage(1);
+                }}
+                className={
+                  mandateFilter === "expiring"
+                    ? "shrink-0 bg-amber-600 text-white hover:bg-amber-700"
+                    : "shrink-0 border-amber-300 bg-white text-amber-800 hover:bg-amber-100"
+                }
+              >
+                {mandateFilter === "expiring" ? "Mostrar todos" : "Ver próximos"}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Barra de busca, filtros de mandato, ordenação e novo condomínio */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+            <Input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Buscar condomínio, código ou síndico..."
+              className="h-10 bg-white pl-9 text-sm sm:h-9"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { key: "all", label: "Todos" },
+                {
+                  key: "expired",
+                  label: `Vencidos (${mandateSummary.expired.length})`,
+                },
+                {
+                  key: "expiring",
+                  label: `Vence em 45d (${mandateSummary.expiring.length})`,
+                },
+                {
+                  key: "missing",
+                  label: `Sem síndico (${mandateSummary.missing})`,
+                },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.key}
+                type="button"
+                onClick={() => {
+                  setMandateFilter(pill.key);
+                  setCurrentPage(1);
+                }}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  mandateFilter === pill.key
+                    ? "bg-slate-900 text-white"
+                    : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
@@ -321,13 +495,61 @@ export function CondominiumsManager({
                 </Badge>
               </div>
 
-              <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
                 <div>{toStandardText(row.address)}</div>
                 {row.default_visit_time && (
-                  <div className="mt-0.5 text-[#ea4c00]">
+                  <div className="text-[#ea4c00]">
                     Passagem padrão: {row.default_visit_time}
                   </div>
                 )}
+                <div className="border-t border-slate-200 pt-1.5 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-slate-800">
+                      Síndico:{" "}
+                      {row.sindico_name
+                        ? toStandardText(row.sindico_name)
+                        : "Não informado"}
+                    </span>
+                    {row.sindico_name && (
+                      <Badge
+                        variant={
+                          row.sindico_is_professional ? "warning" : "muted"
+                        }
+                      >
+                        {row.sindico_is_professional
+                          ? "Profissional"
+                          : "Morador"}
+                      </Badge>
+                    )}
+                  </div>
+                  {(row.sindico_phone || row.sindico_email) && (
+                    <div className="text-slate-500">
+                      {[row.sindico_phone, row.sindico_email]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  )}
+                  {row.sindico_name && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-slate-600">
+                        {row.sindico_term_start
+                          ? formatDateBR(row.sindico_term_start)
+                          : "—"}{" "}
+                        →{" "}
+                        {row.sindico_term_end
+                          ? formatDateBR(row.sindico_term_end)
+                          : "Indeterminado"}
+                      </span>
+                      <Badge
+                        variant={
+                          getSindicoMandateStatus(row.sindico_term_end).variant
+                        }
+                      >
+                        {getSindicoMandateStatus(row.sindico_term_end).label}
+                      </Badge>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-1 border-t border-slate-100 pt-1.5">
@@ -388,18 +610,18 @@ export function CondominiumsManager({
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-left font-sans text-sm text-slate-900">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium uppercase text-slate-500">
+                <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold tracking-wider uppercase text-slate-500">
                   <tr>
-                    <th className="px-4 py-3">Código</th>
+                    <th className="w-20 px-4 py-3">Código</th>
                     <th className="px-4 py-3">Condomínio</th>
-                    <th className="px-4 py-3">CNPJ</th>
-                    <th className="px-4 py-3">Gestor</th>
-                    <th className="px-4 py-3">Endereço / Horário</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Ações</th>
+                    <th className="px-4 py-3">Rua / Endereço</th>
+                    <th className="px-4 py-3">Síndico</th>
+                    <th className="w-44 px-4 py-3">Mandato</th>
+                    <th className="w-24 px-4 py-3">Status</th>
+                    <th className="w-36 px-4 py-3 text-right">Ações</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-slate-200 bg-white">
                   {filtered.length === 0 ? (
                     <tr>
                       <td
@@ -410,48 +632,116 @@ export function CondominiumsManager({
                       </td>
                     </tr>
                   ) : (
-                    paginated.map((row) => (
-                      <tr key={row.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 text-sm text-slate-900">
+                    paginated.map((row) => {
+                      const mandate = getSindicoMandateStatus(
+                        row.sindico_term_end,
+                      );
+                      const isExpired =
+                        row.active &&
+                        Boolean(row.sindico_name) &&
+                        mandate.kind === "expired";
+
+                      return (
+                      <tr
+                        key={row.id}
+                        className={
+                          isExpired
+                            ? "bg-red-50/45 hover:bg-red-50/70"
+                            : "hover:bg-slate-50/80"
+                        }
+                      >
+                        <td className="px-4 py-3.5 align-top font-mono text-xs font-medium text-slate-600 tabular-nums">
                           {getCondoCode(row)}
                         </td>
-                        <td className="px-4 py-3 text-sm text-slate-900">
+                        <td className="px-4 py-3.5 align-top">
                           <button
                             type="button"
                             onClick={() => openDossier(row)}
-                            className="text-left hover:text-[#ea4c00] hover:underline"
-                            title="Abrir ficha completa (Triagem, Seguros, Cotas, Balancetes, Assembleias)"
+                            className="text-left font-semibold text-slate-900 hover:text-[#ea4c00] hover:underline"
+                            title="Abrir ficha completa (Triagem, Seguros, Cotas, Balancetes, Assembleias, Síndico, Conselheiros)"
                           >
                             {getCleanCondoName(row)}
                           </button>
-                        </td>
-                        <td className="px-4 py-3 text-sm text-slate-900">
-                          {row.cnpj ? formatCnpj(row.cnpj) : "—"}
-                        </td>
-                        <td className="px-4 py-3 text-sm text-slate-900">
-                          <div>
-                            {toStandardText(row.manager_name ?? "Caroline Nunes")}
+                          <div className="mt-0.5 text-xs text-slate-500">
+                            Gestor: {toStandardText(row.manager_name ?? "Caroline Nunes")}
                           </div>
-                          {row.manager_email && (
-                            <div className="text-sm text-slate-500">
-                              {row.manager_email}
-                            </div>
-                          )}
                         </td>
-                        <td className="px-4 py-3 text-sm text-slate-900">
+                        <td className="px-4 py-3.5 align-top text-xs leading-relaxed text-slate-700">
                           <div>{toStandardText(row.address)}</div>
                           {row.default_visit_time && (
-                            <div className="text-sm text-[#ea4c00]">
-                              Passagem padrão: {row.default_visit_time}
+                            <div className="mt-0.5 font-medium text-[#ea4c00]">
+                              Passagem: {row.default_visit_time}
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-sm">
+                        <td className="px-4 py-3.5 align-top">
+                          {row.sindico_name ? (
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium text-slate-900">
+                                  {toStandardText(row.sindico_name)}
+                                </span>
+                                <Badge
+                                  variant={
+                                    row.sindico_is_professional
+                                      ? "warning"
+                                      : "muted"
+                                  }
+                                >
+                                  {row.sindico_is_professional
+                                    ? "Profissional"
+                                    : "Morador"}
+                                </Badge>
+                              </div>
+                              {row.sindico_phone && (
+                                <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                                  <Phone className="h-3 w-3 shrink-0 text-slate-400" />
+                                  <span>{row.sindico_phone}</span>
+                                </div>
+                              )}
+                              {row.sindico_email && (
+                                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                                  <Mail className="h-3 w-3 shrink-0 text-slate-400" />
+                                  <span className="truncate max-w-[230px]">
+                                    {row.sindico_email}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs italic text-slate-400">
+                              Não informado
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 align-top">
+                          {row.sindico_name ? (
+                            <div className="space-y-1">
+                              <div className="whitespace-nowrap text-xs font-medium text-slate-700 tabular-nums">
+                                {row.sindico_term_start
+                                  ? formatDateBR(row.sindico_term_start)
+                                  : "—"}{" "}
+                                →{" "}
+                                {row.sindico_term_end
+                                  ? formatDateBR(row.sindico_term_end)
+                                  : "Indet."}
+                              </div>
+                              <div>
+                                <Badge variant={mandate.variant}>
+                                  {mandate.label}
+                                </Badge>
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 align-top whitespace-nowrap">
                           <Badge variant={row.active ? "success" : "muted"}>
                             {row.active ? "Ativo" : "Inativo"}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-4 py-3.5 align-top whitespace-nowrap text-right">
                           <div className="inline-flex items-center gap-1">
                             <Button
                               variant="ghost"
@@ -504,7 +794,8 @@ export function CondominiumsManager({
                           </div>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -626,6 +917,16 @@ export function CondominiumsManager({
                     key: "assembleias",
                     label: "Assembleias",
                     count: dossierData?.assemblies.length ?? 0,
+                  },
+                  {
+                    key: "sindico",
+                    label: "Síndico",
+                    count: dossierCondo.sindico_name ? 1 : 0,
+                  },
+                  {
+                    key: "conselheiros",
+                    label: "Conselheiros",
+                    count: dossierData?.councilMembers.length ?? 0,
                   },
                 ] as const
               ).map((tab) => {
@@ -983,6 +1284,36 @@ export function CondominiumsManager({
                       )}
                     </div>
                   )}
+
+                  {dossierTab === "sindico" && (
+                    <SindicoPanel
+                      condominium={dossierCondo}
+                      canManage={canManage}
+                      onUpdated={(updated) => {
+                        setDossierCondo(updated);
+                        setItems((prev) =>
+                          prev.map((item) =>
+                            item.id === updated.id ? updated : item,
+                          ),
+                        );
+                      }}
+                    />
+                  )}
+
+                  {dossierTab === "conselheiros" && (
+                    <CouncilMembersPanel
+                      condominiumId={dossierCondo.id}
+                      members={dossierData.councilMembers}
+                      canManage={canManage}
+                      onChange={(nextMembers) => {
+                        setDossierData((prev) =>
+                          prev
+                            ? { ...prev, councilMembers: nextMembers }
+                            : prev,
+                        );
+                      }}
+                    />
+                  )}
                 </>
               ) : null}
             </div>
@@ -1010,7 +1341,33 @@ export function CondominiumsManager({
               </button>
             </div>
 
+            <div className="mb-3 flex gap-1.5 border-b border-slate-200 pb-2.5">
+              <button
+                type="button"
+                onClick={() => setModalTab("geral")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  modalTab === "geral"
+                    ? "bg-orange-500 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                Dados do Condomínio
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalTab("sindico")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  modalTab === "sindico"
+                    ? "bg-orange-500 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                Síndico
+              </button>
+            </div>
+
             <form onSubmit={handleSubmit} className="space-y-4">
+              <div className={modalTab === "geral" ? "space-y-4" : "hidden"}>
               <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label htmlFor="name">Nome do Condomínio</Label>
@@ -1096,6 +1453,94 @@ export function CondominiumsManager({
                     <option value="true">Ativo</option>
                     <option value="false">Inativo</option>
                   </select>
+                </div>
+              </div>
+              </div>
+
+              <div className={modalTab === "sindico" ? "space-y-4" : "hidden"}>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sindico_name">Nome do Síndico</Label>
+                    <Input
+                      id="sindico_name"
+                      name="sindico_name"
+                      placeholder="Nome completo"
+                      defaultValue={editing?.sindico_name ?? ""}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sindico_is_professional">
+                      Síndico Profissional?
+                    </Label>
+                    <select
+                      id="sindico_is_professional"
+                      name="sindico_is_professional"
+                      defaultValue={
+                        editing?.sindico_is_professional ? "true" : "false"
+                      }
+                      className="flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ea4c00]"
+                    >
+                      <option value="true">Sim (Síndico Profissional)</option>
+                      <option value="false">Não (Morador)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sindico_cpf">CPF</Label>
+                    <Input
+                      id="sindico_cpf"
+                      name="sindico_cpf"
+                      placeholder="000.000.000-00"
+                      defaultValue={editing?.sindico_cpf ?? ""}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sindico_phone">Telefone</Label>
+                    <Input
+                      id="sindico_phone"
+                      name="sindico_phone"
+                      placeholder="+55 21 99999-9999"
+                      defaultValue={editing?.sindico_phone ?? ""}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="sindico_email">E-mail do Síndico</Label>
+                  <Input
+                    id="sindico_email"
+                    name="sindico_email"
+                    type="email"
+                    placeholder="sindico@exemplo.com"
+                    defaultValue={editing?.sindico_email ?? ""}
+                  />
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sindico_term_start">
+                      Início do Mandato
+                    </Label>
+                    <Input
+                      id="sindico_term_start"
+                      name="sindico_term_start"
+                      type="date"
+                      defaultValue={editing?.sindico_term_start ?? ""}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sindico_term_end">
+                      Término do Mandato
+                    </Label>
+                    <Input
+                      id="sindico_term_end"
+                      name="sindico_term_end"
+                      type="date"
+                      defaultValue={editing?.sindico_term_end ?? ""}
+                    />
+                  </div>
                 </div>
               </div>
 

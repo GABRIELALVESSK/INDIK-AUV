@@ -35,3 +35,64 @@ export function getCleanCondoName(row: CondominiumRow): string {
     .trim();
   return toStandardText(withoutCode || row.name);
 }
+
+export type MandateStatusKind = "expired" | "expiring" | "valid" | "indefinite";
+
+export interface MandateStatusInfo {
+  kind: MandateStatusKind;
+  label: string;
+  variant: "success" | "warning" | "danger" | "muted";
+  diffDays: number | null;
+}
+
+export function getSindicoMandateStatus(
+  termEnd: string | null | undefined,
+): MandateStatusInfo {
+  if (!termEnd) {
+    return {
+      kind: "indefinite",
+      label: "Indeterminado",
+      variant: "muted",
+      diffDays: null,
+    };
+  }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const end = new Date(`${termEnd}T00:00:00`);
+  if (Number.isNaN(end.getTime())) {
+    return {
+      kind: "indefinite",
+      label: "Indeterminado",
+      variant: "muted",
+      diffDays: null,
+    };
+  }
+
+  const diffDays = Math.ceil(
+    (end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
+  );
+
+  if (diffDays < 0) {
+    const daysAgo = Math.abs(diffDays);
+    return {
+      kind: "expired",
+      label: daysAgo === 1 ? "Vencido há 1d" : `Vencido há ${daysAgo}d`,
+      variant: "danger",
+      diffDays,
+    };
+  }
+  if (diffDays <= 45) {
+    return {
+      kind: "expiring",
+      label: diffDays === 0 ? "Vence hoje" : `Vence em ${diffDays}d`,
+      variant: "warning",
+      diffDays,
+    };
+  }
+  return {
+    kind: "valid",
+    label: "Vigente",
+    variant: "success",
+    diffDays,
+  };
+}

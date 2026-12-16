@@ -14,12 +14,16 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  UserCheck,
+  Users,
 } from "lucide-react";
 import type {
   CondominiumDossier,
   CondominiumRow,
 } from "@/src/services/condominium.service";
 import { getCondominiumDossierAction } from "@/app/(dashboard)/condominios/actions";
+import { SindicoPanel } from "@/src/components/condominios/sindico-panel";
+import { CouncilMembersPanel } from "@/src/components/condominios/council-members-panel";
 import {
   getCleanCondoName,
   getCondoCode,
@@ -40,7 +44,9 @@ type DossierTab =
   | "seguros"
   | "cotas"
   | "balancetes"
-  | "assembleias";
+  | "assembleias"
+  | "sindico"
+  | "conselheiros";
 
 interface CondominiumHubProps {
   condominiums: CondominiumRow[];
@@ -55,16 +61,17 @@ export function CondominiumHub({
   initialDossier,
   canManage,
 }: CondominiumHubProps) {
+  const [condoList, setCondoList] = useState<CondominiumRow[]>(condominiums);
   const sortedCondos = useMemo(
     () =>
-      [...condominiums].sort((a, b) => {
+      [...condoList].sort((a, b) => {
         if (a.active !== b.active) return a.active ? -1 : 1;
         return getCleanCondoName(a).localeCompare(
           getCleanCondoName(b),
           "pt-BR",
         );
       }),
-    [condominiums],
+    [condoList],
   );
 
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -148,6 +155,18 @@ export function CondominiumHub({
       label: "Assembleias",
       icon: CalendarDays,
       count: dossier?.assemblies.length ?? 0,
+    },
+    {
+      key: "sindico",
+      label: "Síndico",
+      icon: UserCheck,
+      count: selectedCondo?.sindico_name ? 1 : 0,
+    },
+    {
+      key: "conselheiros",
+      label: "Conselheiros",
+      icon: Users,
+      count: dossier?.councilMembers.length ?? 0,
     },
   ];
 
@@ -282,6 +301,20 @@ export function CondominiumHub({
                     </strong>{" "}
                     {toStandardText(selectedCondo.address)}
                   </span>
+                  {selectedCondo.sindico_name && (
+                    <span>
+                      <strong className="font-medium text-slate-800">
+                        Síndico:
+                      </strong>{" "}
+                      {selectedCondo.sindico_name}
+                      {selectedCondo.sindico_is_professional
+                        ? " (Profissional)"
+                        : " (Morador)"}
+                      {selectedCondo.sindico_term_end
+                        ? ` · Mandato até ${formatDateBR(selectedCondo.sindico_term_end)}`
+                        : ""}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -619,6 +652,39 @@ export function CondominiumHub({
                         )}
                       </tbody>
                     </table>
+                  </div>
+                )}
+
+                {activeTab === "sindico" && (
+                  <div className="p-4 sm:p-6">
+                    <SindicoPanel
+                      condominium={selectedCondo}
+                      canManage={canManage}
+                      onUpdated={(updated) => {
+                        setCondoList((prev) =>
+                          prev.map((c) =>
+                            c.id === updated.id ? updated : c,
+                          ),
+                        );
+                      }}
+                    />
+                  </div>
+                )}
+
+                {activeTab === "conselheiros" && (
+                  <div className="p-4 sm:p-6">
+                    <CouncilMembersPanel
+                      condominiumId={selectedCondo.id}
+                      members={dossier.councilMembers}
+                      canManage={canManage}
+                      onChange={(nextMembers) => {
+                        setDossier((prev) =>
+                          prev
+                            ? { ...prev, councilMembers: nextMembers }
+                            : prev,
+                        );
+                      }}
+                    />
                   </div>
                 )}
               </>
