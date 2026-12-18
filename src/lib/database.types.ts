@@ -33,7 +33,26 @@ export type NotificationEventType =
   | "assembly_notice"
   | "sindico_mandate"
   | "ago_expected"
-  | "digital_certificate";
+  | "digital_certificate"
+  | "certificate_expiring";
+export type DigitalCertificateStatus =
+  | "pendente"
+  | "emitido"
+  | "a_vencer"
+  | "vencido"
+  | "em_renovacao";
+export type CertificateMedia = "virtual" | "cartao" | "token";
+export type CertificateDocumentKind =
+  | "rg_cnh"
+  | "ata_registrada"
+  | "pgr"
+  | "pcmso"
+  | "ltcat";
+export type CertificateTransmissionStatus =
+  | "nao_enviado"
+  | "enviado"
+  | "confirmado"
+  | "rejeitado";
 export type NotificationQueueStatus = "pending" | "sent" | "logged_test" | "failed" | "skipped";
 export type QuotaStatus = "pendente" | "parcial" | "completo";
 export type BalanceSheetStatus = "pendente" | "recebido" | "enviado" | "atrasado";
@@ -277,6 +296,7 @@ export type Database = {
           status: DocumentStatus;
           sent_on: string | null;
           notes: string | null;
+          barcode: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
@@ -295,6 +315,7 @@ export type Database = {
           status?: DocumentStatus;
           sent_on?: string | null;
           notes?: string | null;
+          barcode?: string | null;
           created_by?: string | null;
           deleted_at?: string | null;
         },
@@ -307,6 +328,7 @@ export type Database = {
           status?: DocumentStatus;
           sent_on?: string | null;
           notes?: string | null;
+          barcode?: string | null;
           deleted_at?: string | null;
         }
       >;
@@ -356,6 +378,7 @@ export type Database = {
           organization_id: string;
           name: string;
           email: string;
+          topics: string[];
           active: boolean;
           created_at: string;
           updated_at: string;
@@ -367,6 +390,7 @@ export type Database = {
           organization_id: string;
           name: string;
           email: string;
+          topics?: string[];
           active?: boolean;
           created_by?: string | null;
           deleted_at?: string | null;
@@ -374,6 +398,7 @@ export type Database = {
         {
           name?: string;
           email?: string;
+          topics?: string[];
           active?: boolean;
           deleted_at?: string | null;
         }
@@ -722,6 +747,9 @@ export type Database = {
           meet_url: string | null;
           google_calendar_event_id: string | null;
           google_calendar_event_url: string | null;
+          mandate_months: number | null;
+          mandate_start: string | null;
+          mandate_end: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
@@ -745,6 +773,9 @@ export type Database = {
           meet_url?: string | null;
           google_calendar_event_id?: string | null;
           google_calendar_event_url?: string | null;
+          mandate_months?: number | null;
+          mandate_start?: string | null;
+          mandate_end?: string | null;
           created_by?: string | null;
         },
         {
@@ -763,6 +794,9 @@ export type Database = {
           meet_url?: string | null;
           google_calendar_event_id?: string | null;
           google_calendar_event_url?: string | null;
+          mandate_months?: number | null;
+          mandate_start?: string | null;
+          mandate_end?: string | null;
           deleted_at?: string | null;
         }
       >;
@@ -925,6 +959,222 @@ export type Database = {
           old_data?: Json | null;
           new_data?: Json | null;
           performed_by?: string | null;
+        },
+        never
+      >;
+      sindico_history: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          condominium_id: string;
+          assembly_id: string | null;
+          full_name: string;
+          doc_type: "RG" | "CNH" | null;
+          doc_number: string | null;
+          cpf: string | null;
+          email: string | null;
+          phone: string | null;
+          is_professional: boolean;
+          term_start: string | null;
+          term_end: string | null;
+          is_current: boolean;
+          ended_at: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          condominium_id: string;
+          assembly_id?: string | null;
+          full_name: string;
+          doc_type?: "RG" | "CNH" | null;
+          doc_number?: string | null;
+          cpf?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          is_professional?: boolean;
+          term_start?: string | null;
+          term_end?: string | null;
+          is_current?: boolean;
+          ended_at?: string | null;
+          created_by?: string | null;
+        },
+        {
+          assembly_id?: string | null;
+          full_name?: string;
+          doc_type?: "RG" | "CNH" | null;
+          doc_number?: string | null;
+          cpf?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          is_professional?: boolean;
+          term_start?: string | null;
+          term_end?: string | null;
+          is_current?: boolean;
+          ended_at?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      digital_certificates: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          condominium_id: string;
+          assembly_id: string | null;
+          sindico_id: string | null;
+          sindico_name: string;
+          sindico_doc_type: "RG" | "CNH" | null;
+          sindico_doc_number: string | null;
+          sindico_cpf: string | null;
+          sindico_email: string | null;
+          sindico_phone: string | null;
+          mandate_start: string | null;
+          mandate_end: string | null;
+          issued_at: string | null;
+          expires_at: string | null;
+          status: DigitalCertificateStatus;
+          media: CertificateMedia;
+          validity_years: number;
+          portfolio_owner: string | null;
+          legacy_status_note: string | null;
+          handled_by_sindico: boolean;
+          scheduling_pending: boolean;
+          fee_service: number | null;
+          fee_certifier: number | null;
+          fee_billing: number | null;
+          legacy_source: string | null;
+          legacy_row: number | null;
+          notes: string | null;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          condominium_id: string;
+          assembly_id?: string | null;
+          sindico_id?: string | null;
+          sindico_name: string;
+          sindico_doc_type?: "RG" | "CNH" | null;
+          sindico_doc_number?: string | null;
+          sindico_cpf?: string | null;
+          sindico_email?: string | null;
+          sindico_phone?: string | null;
+          mandate_start?: string | null;
+          mandate_end?: string | null;
+          issued_at?: string | null;
+          expires_at?: string | null;
+          status?: DigitalCertificateStatus;
+          media?: CertificateMedia;
+          validity_years?: number;
+          portfolio_owner?: string | null;
+          legacy_status_note?: string | null;
+          handled_by_sindico?: boolean;
+          scheduling_pending?: boolean;
+          fee_service?: number | null;
+          fee_certifier?: number | null;
+          fee_billing?: number | null;
+          legacy_source?: string | null;
+          legacy_row?: number | null;
+          notes?: string | null;
+          updated_by?: string | null;
+          created_by?: string | null;
+        },
+        {
+          assembly_id?: string | null;
+          sindico_id?: string | null;
+          sindico_name?: string;
+          sindico_doc_type?: "RG" | "CNH" | null;
+          sindico_doc_number?: string | null;
+          sindico_cpf?: string | null;
+          sindico_email?: string | null;
+          sindico_phone?: string | null;
+          mandate_start?: string | null;
+          mandate_end?: string | null;
+          issued_at?: string | null;
+          expires_at?: string | null;
+          status?: DigitalCertificateStatus;
+          media?: CertificateMedia;
+          validity_years?: number;
+          portfolio_owner?: string | null;
+          legacy_status_note?: string | null;
+          handled_by_sindico?: boolean;
+          scheduling_pending?: boolean;
+          fee_service?: number | null;
+          fee_certifier?: number | null;
+          fee_billing?: number | null;
+          legacy_source?: string | null;
+          legacy_row?: number | null;
+          notes?: string | null;
+          updated_by?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      certificate_documents: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          certificate_id: string;
+          kind: CertificateDocumentKind;
+          assembly_id: string | null;
+          nextcloud_path: string | null;
+          share_url: string | null;
+          file_name: string;
+          valid_until: string | null;
+          uploaded_at: string;
+          uploaded_by: string | null;
+          deleted_at: string | null;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          certificate_id: string;
+          kind: CertificateDocumentKind;
+          assembly_id?: string | null;
+          nextcloud_path?: string | null;
+          share_url?: string | null;
+          file_name: string;
+          valid_until?: string | null;
+          uploaded_by?: string | null;
+        },
+        {
+          assembly_id?: string | null;
+          nextcloud_path?: string | null;
+          share_url?: string | null;
+          file_name?: string;
+          valid_until?: string | null;
+          uploaded_at?: string;
+          uploaded_by?: string | null;
+          deleted_at?: string | null;
+        }
+      >;
+      certificate_transmissions: GenericTable<
+        {
+          id: string;
+          organization_id: string;
+          certificate_id: string;
+          status: CertificateTransmissionStatus;
+          transmitted_at: string | null;
+          protocol_number: string | null;
+          responsible_user_id: string | null;
+          notes: string | null;
+          created_at: string;
+        },
+        {
+          id?: string;
+          organization_id: string;
+          certificate_id: string;
+          status?: CertificateTransmissionStatus;
+          transmitted_at?: string | null;
+          protocol_number?: string | null;
+          responsible_user_id?: string | null;
+          notes?: string | null;
         },
         never
       >;

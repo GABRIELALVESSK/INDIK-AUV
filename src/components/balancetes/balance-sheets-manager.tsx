@@ -2,18 +2,16 @@
 
 import { useState, useTransition } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Clock,
   FileBarChart,
   Pencil,
   Plus,
+  Search,
   X,
 } from "lucide-react";
-import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { BalanceSheetRow } from "@/src/services/operations.service";
 import { saveBalanceSheetAction } from "@/app/(dashboard)/operations-actions";
@@ -53,6 +51,7 @@ export function BalanceSheetsManager({
   const [items, setItems] = useState(initialItems);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
+  const [searchTerm, setSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<5 | 10 | 15>(10);
   const [editingRow, setEditingRow] = useState<BalanceSheetRow | null>(null);
@@ -74,7 +73,7 @@ export function BalanceSheetsManager({
     nao_tem: items.filter((i) => isNaoTemRow(i)).length,
   };
 
-  const visible =
+  const statusFiltered =
     statusFilter === "todos"
       ? items
       : statusFilter === "nao_tem"
@@ -83,10 +82,31 @@ export function BalanceSheetsManager({
           ? items.filter((i) => i.status === "pendente" && !isNaoTemRow(i))
           : items.filter((i) => i.status === statusFilter);
 
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const visible = normalizedSearch
+    ? statusFiltered.filter((i) =>
+        i.condominium_name.toLowerCase().includes(normalizedSearch),
+      )
+    : statusFiltered;
+
   const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const startIndex = (safePage - 1) * pageSize;
   const paginated = visible.slice(startIndex, startIndex + pageSize);
+
+  const awaitingItems = items
+    .filter(
+      (i) =>
+        i.status === "atrasado" ||
+        (i.status === "pendente" && !isNaoTemRow(i)) ||
+        i.status === "recebido",
+    )
+    .sort((a, b) => {
+      const rank = (r: BalanceSheetRow) =>
+        r.status === "atrasado" ? 0 : r.status === "pendente" ? 1 : 2;
+      return rank(a) - rank(b);
+    })
+    .slice(0, 5);
 
   function openEditModal(row: BalanceSheetRow) {
     setEditingRow(row);
@@ -137,103 +157,65 @@ export function BalanceSheetsManager({
   const doneCount = counts.recebido + counts.enviado;
   const donePct = activeTotal > 0 ? Math.round((doneCount / activeTotal) * 100) : 0;
 
+  const totalBase = Math.max(1, counts.todos);
+  const pctEnviado = Math.round((counts.enviado / totalBase) * 100);
+  const pctRecebido = Math.round((counts.recebido / totalBase) * 100);
+  const pctPendente = Math.round((counts.pendente / totalBase) * 100);
+  const pctAtrasado = Math.round((counts.atrasado / totalBase) * 100);
+  const pctNaoTem = Math.max(
+    0,
+    100 - pctEnviado - pctRecebido - pctPendente - pctAtrasado,
+  );
+
   return (
-    <div className="space-y-4">
-      <BentoKpiGrid
-        items={[
-          {
-            label: "Total de Registros",
-            value: counts.todos,
-            hint: `${counts.nao_tem} marcados como Não tem`,
-            icon: FileBarChart,
-            tone: "slate",
-          },
-          {
-            label: "Recebidos / Enviados",
-            value: doneCount,
-            hint: `${donePct}% concluídos`,
-            icon: CheckCircle2,
-            tone: "orange",
-            progressPct: donePct,
-          },
-          {
-            label: "Pendentes",
-            value: counts.pendente,
-            hint: "Aguardando entrega/baixa",
-            icon: Clock,
-            tone: "amber",
-          },
-          {
-            label: "Atrasados",
-            value: counts.atrasado,
-            hint: counts.atrasado > 0 ? "Requer atenção" : "Nenhum em atraso",
-            icon: AlertTriangle,
-            tone: counts.atrasado > 0 ? "red" : "emerald",
-          },
-        ]}
-      />
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        {/* Coluna Esquerda (8 cols): Cabeçalho + Tabela */}
+        <div className="flex flex-col gap-5 lg:col-span-8">
+          <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex min-w-0 items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]">
+                <FileBarChart className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                    Controle de Balancetes
+                  </h1>
+                  <span className="rounded-full border border-[#FED7AA] bg-[#FFF7ED] px-2.5 py-0.5 text-xs font-semibold text-[#C2410C] tabular-nums">
+                    {counts.todos} registros
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Acompanhamento de recebimento e envio de balancetes por condomínio.
+                </p>
+              </div>
+            </div>
 
-      <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
-          {(
-            [
-              { key: "todos", label: "Todos" },
-              { key: "pendente", label: "Pendente" },
-              { key: "recebido", label: "Recebido" },
-              { key: "enviado", label: "Enviado" },
-              { key: "atrasado", label: "Atrasado" },
-              { key: "nao_tem", label: "Não tem" },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setStatusFilter(tab.key);
-                  setCurrentPage(1);
-                }}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:py-1.5 ${
-                  active
-                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
-                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
-                }`}
-              >
-                {tab.label}
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-700"
-                  }`}
-                >
-                  {counts[tab.key]}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <Button
-          type="button"
-          size="sm"
-          variant={showCreateForm ? "outline" : "default"}
-          onClick={() => setShowCreateForm((prev) => !prev)}
-        >
-          {showCreateForm ? (
-            <>
-              <ChevronUp className="h-4 w-4" />
-              Ocultar Cadastro
-            </>
-          ) : (
-            <>
-              <Plus className="h-4 w-4" />
-              Registrar Balancete
-            </>
-          )}
-        </Button>
-      </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={showCreateForm ? "outline" : "default"}
+              className={
+                showCreateForm
+                  ? undefined
+                  : "bg-[#C2410C] text-white hover:bg-[#EA580C]"
+              }
+              onClick={() => setShowCreateForm((prev) => !prev)}
+            >
+              {showCreateForm ? (
+                <>
+                  <ChevronUp className="h-4 w-4" />
+                  Ocultar Cadastro
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4" />
+                  Registrar Balancete
+                </>
+              )}
+            </Button>
+          </section>
 
       {showCreateForm && (
         <form
@@ -353,8 +335,67 @@ export function BalanceSheetsManager({
         </div>
       )}
 
-      {/* Lista Mobile em Cards (sem scroll horizontal) */}
-      <div className="space-y-2.5 md:hidden">
+      {/* Card da Tabela */}
+      <section className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+          <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 sm:flex-wrap">
+            {(
+              [
+                { key: "todos", label: "Todos" },
+                { key: "pendente", label: "Pendente" },
+                { key: "recebido", label: "Recebido" },
+                { key: "enviado", label: "Enviado" },
+                { key: "atrasado", label: "Atrasado" },
+                { key: "nao_tem", label: "Não tem" },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(tab.key);
+                    setCurrentPage(1);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                    active
+                      ? "bg-[#C2410C] text-white"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {tab.label}
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                      active
+                        ? "bg-white text-[#C2410C]"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {counts[tab.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative min-w-[210px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              type="search"
+              placeholder="Filtrar condomínio..."
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="h-8 bg-slate-50/70 pl-9 text-xs"
+            />
+          </div>
+        </div>
+
+        {/* Lista Mobile em Cards (sem scroll horizontal) */}
+        <div className="space-y-2.5 p-3.5 md:hidden">
         {visible.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-400">
             Nenhum balancete registrado.
@@ -427,17 +468,17 @@ export function BalanceSheetsManager({
       </div>
 
       {/* Tabela Desktop */}
-      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+      <div className="hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-2.5">Condomínio</th>
-                <th className="px-4 py-2.5">Mês</th>
-                <th className="px-4 py-2.5">Recebimento</th>
-                <th className="px-4 py-2.5">Envio</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5 text-right">Ações</th>
+                <th className="px-5 py-3">Condomínio</th>
+                <th className="px-4 py-3">Mês</th>
+                <th className="px-4 py-3">Recebimento</th>
+                <th className="px-4 py-3">Envio</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-5 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -445,7 +486,7 @@ export function BalanceSheetsManager({
                 <tr>
                   <td
                     colSpan={6}
-                    className="px-4 py-8 text-center text-slate-500"
+                    className="px-5 py-8 text-center text-slate-500"
                   >
                     Nenhum balancete registrado.
                   </td>
@@ -455,7 +496,7 @@ export function BalanceSheetsManager({
                   const naoTem = isNaoTemRow(row);
                   return (
                   <tr key={row.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-2.5 font-medium text-slate-900">
+                    <td className="px-5 py-3 font-semibold text-slate-900">
                       {row.condominium_name}
                       {row.notes && !naoTem && (
                         <div className="text-[11px] font-normal text-slate-400">
@@ -463,20 +504,20 @@ export function BalanceSheetsManager({
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-700">
+                    <td className="px-4 py-3 font-mono text-xs text-slate-500 tabular-nums">
                       {row.reference_month}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-700">
+                    <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums">
                       {row.received_on
                         ? formatDateBR(`${row.received_on}T12:00:00Z`)
                         : "—"}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-700">
+                    <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums">
                       {row.sent_on
                         ? formatDateBR(`${row.sent_on}T12:00:00Z`)
                         : "—"}
                     </td>
-                    <td className="px-4 py-2.5">
+                    <td className="px-4 py-3">
                       <Badge
                         variant={
                           naoTem
@@ -493,14 +534,14 @@ export function BalanceSheetsManager({
                           : (STATUS_LABELS[row.status] ?? row.status)}
                       </Badge>
                     </td>
-                    <td className="px-4 py-2.5 text-right">
+                    <td className="px-5 py-3 text-right">
                       <button
                         type="button"
                         onClick={() => openEditModal(row)}
                         title="Editar balancete"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-orange-50 hover:text-orange-600"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:border-[#F97316] hover:text-[#C2410C]"
                       >
-                        <Pencil className="h-4 w-4" />
+                        <Pencil className="h-3.5 w-3.5" />
                       </button>
                     </td>
                   </tr>
@@ -513,14 +554,14 @@ export function BalanceSheetsManager({
       </div>
 
       {visible.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/50 px-5 py-3 text-xs text-slate-600">
           <div className="flex items-center gap-3">
-            <span>
+            <span className="tabular-nums">
               Mostrando <strong>{startIndex + 1}</strong>–
               <strong>
                 {Math.min(startIndex + pageSize, visible.length)}
               </strong>{" "}
-              de <strong>{visible.length}</strong>
+              de <strong>{visible.length}</strong> registros · Página {safePage} de {totalPages}
             </span>
             <select
               value={pageSize}
@@ -537,33 +578,218 @@ export function BalanceSheetsManager({
             </select>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 px-2"
+              className="h-8 px-2.5 text-xs"
               disabled={safePage <= 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             >
               <ChevronLeft className="h-4 w-4" />
+              Anterior
             </Button>
-            <span className="px-2 text-xs font-medium text-slate-700">
-              Página {safePage} de {totalPages}
-            </span>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 px-2"
+              className="h-8 px-2.5 text-xs"
               disabled={safePage >= totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             >
+              Próxima
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
         </div>
       )}
+      </section>
+        </div>
+
+        {/* Coluna Direita (4 cols): KPI Hero + Distribuição por Etapa + Aguardando Baixa */}
+        <aside className="flex flex-col gap-5 lg:col-span-4">
+          <article
+            className="flex flex-col gap-4 rounded-2xl p-5 text-white shadow-xs"
+            style={{
+              background: "linear-gradient(135deg, #C2410C 0%, #9A3412 100%)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white/90">
+                Taxa de Conclusão
+              </span>
+              <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-[#C2410C] tabular-nums">
+                {counts.atrasado} atrasados
+              </span>
+            </div>
+
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="text-3xl font-bold tracking-tight tabular-nums">
+                  {donePct}%
+                </p>
+                <span className="text-xs text-white/85 tabular-nums">
+                  {doneCount} recebidos ou enviados
+                </span>
+              </div>
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[#C2410C]">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/20">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${donePct}%`,
+                    backgroundImage:
+                      "repeating-linear-gradient(-45deg, #F97316, #F97316 6px, #FB923C 6px, #FB923C 12px)",
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-xs text-white/85 tabular-nums">
+                <span>{counts.todos} registros totais</span>
+                <span>{counts.nao_tem} Não tem</span>
+              </div>
+            </div>
+          </article>
+
+          <article className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Distribuição por Etapa
+                </h2>
+                <p className="text-xs text-slate-500 tabular-nums">
+                  Visão consolidada dos {counts.todos} registros
+                </p>
+              </div>
+              <Badge variant={counts.atrasado === 0 ? "success" : "danger"}>
+                {counts.atrasado === 0 ? "Em dia" : `${counts.atrasado} atrasado(s)`}
+              </Badge>
+            </div>
+
+            <div className="flex h-3.5 w-full gap-1 overflow-hidden rounded-full bg-slate-100 p-0.5">
+              {pctEnviado > 0 && (
+                <div
+                  className="h-full rounded-l-full bg-[#05875F]"
+                  style={{ width: `${pctEnviado}%` }}
+                  title={`Enviados: ${counts.enviado}`}
+                />
+              )}
+              {pctRecebido > 0 && (
+                <div
+                  className="h-full bg-[#C2410C]"
+                  style={{ width: `${pctRecebido}%` }}
+                  title={`Recebidos: ${counts.recebido}`}
+                />
+              )}
+              {pctPendente > 0 && (
+                <div
+                  className="h-full bg-[#B36205]"
+                  style={{ width: `${pctPendente}%` }}
+                  title={`Pendentes: ${counts.pendente}`}
+                />
+              )}
+              {pctAtrasado > 0 && (
+                <div
+                  className="h-full bg-[#DC2626]"
+                  style={{ width: `${pctAtrasado}%` }}
+                  title={`Atrasados: ${counts.atrasado}`}
+                />
+              )}
+              {pctNaoTem > 0 && (
+                <div
+                  className="h-full rounded-r-full bg-slate-300"
+                  style={{ width: `${pctNaoTem}%` }}
+                  title={`Não tem: ${counts.nao_tem}`}
+                />
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5">
+                <span className="text-xs text-slate-500">Recebidos</span>
+                <span className="text-xs font-bold text-[#C2410C] tabular-nums">
+                  {counts.recebido}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5">
+                <span className="text-xs text-slate-500">Enviados</span>
+                <span className="text-xs font-bold text-[#05875F] tabular-nums">
+                  {counts.enviado}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5">
+                <span className="text-xs text-slate-500">Pendentes</span>
+                <span className="text-xs font-bold text-[#B36205] tabular-nums">
+                  {counts.pendente}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5">
+                <span className="text-xs text-slate-500">Não tem</span>
+                <span className="text-xs font-bold text-slate-700 tabular-nums">
+                  {counts.nao_tem}
+                </span>
+              </div>
+            </div>
+          </article>
+
+          <article className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                Aguardando Baixa
+              </h2>
+              <span className="text-xs font-semibold text-[#B36205] tabular-nums">
+                {counts.pendente} pendentes
+              </span>
+            </div>
+
+            {awaitingItems.length === 0 ? (
+              <p className="py-4 text-center text-xs text-slate-500">
+                Nenhum balancete aguardando baixa.
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {awaitingItems.map((row) => (
+                  <li key={row.id}>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(row)}
+                      className="flex w-full items-center justify-between gap-2 py-2.5 text-left transition-colors hover:bg-slate-50/70"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-slate-900">
+                          {row.condominium_name}
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-slate-500 tabular-nums">
+                          Ref. {row.reference_month} ·{" "}
+                          {row.received_on
+                            ? `Rec. ${formatDateBR(`${row.received_on}T12:00:00Z`)}`
+                            : "Sem envio"}
+                        </div>
+                      </div>
+                      <Badge
+                        variant={
+                          row.status === "atrasado"
+                            ? "danger"
+                            : row.status === "pendente"
+                              ? "warning"
+                              : "default"
+                        }
+                      >
+                        {STATUS_LABELS[row.status] ?? row.status}
+                      </Badge>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </article>
+        </aside>
+      </div>
 
       {editingRow && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

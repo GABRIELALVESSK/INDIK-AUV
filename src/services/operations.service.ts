@@ -37,7 +37,8 @@ export async function listQuotaControls(): Promise<ServiceResult<QuotaRow[]>> {
     .select("*, condominiums(name)")
     .is("deleted_at", null)
     .order("reference_month", { ascending: false })
-    .order("due_date", { ascending: true });
+    .order("due_date", { ascending: true })
+    .limit(500);
 
   if (error) {
     logger.error("Erro ao listar cotas", { error: error.message });
@@ -161,7 +162,8 @@ export async function listBalanceSheets(): Promise<
     .select("*, condominiums(name, active)")
     .is("deleted_at", null)
     .order("reference_month", { ascending: false })
-    .order("due_date", { ascending: true });
+    .order("due_date", { ascending: true })
+    .limit(500);
 
   if (error) {
     logger.error("Erro ao listar balancetes", { error: error.message });
@@ -259,7 +261,8 @@ export async function listAssemblies(): Promise<ServiceResult<AssemblyRow[]>> {
     .from("assemblies")
     .select("*, condominiums(name, active)")
     .is("deleted_at", null)
-    .order("assembly_date", { ascending: true });
+    .order("assembly_date", { ascending: true })
+    .limit(500);
 
   if (error) {
     logger.error("Erro ao listar assembleias", { error: error.message });
@@ -384,4 +387,62 @@ export async function deleteAssembly(
   }
 
   return { ok: true, data: null };
+}
+
+export interface CurrentMandateInfo {
+  assemblyId: string;
+  condominiumId: string;
+  assemblyType: "AGO" | "AGE";
+  assemblyDate: string;
+  mandateMonths: number | null;
+  mandateStart: string | null;
+  mandateEnd: string | null;
+}
+
+/**
+ * Consulta o mandato vigente da última AGO realizada de um condomínio
+ * (base para emissão futura de certificado digital e cálculo de próxima AGO).
+ */
+export async function getCurrentMandate(
+  condominiumId: string,
+): Promise<ServiceResult<CurrentMandateInfo | null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) return { ok: false, error: "Sessão expirada." };
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("assemblies")
+    .select(
+      "id, condominium_id, type, assembly_date, mandate_months, mandate_start, mandate_end",
+    )
+    .eq("condominium_id", condominiumId)
+    .eq("type", "AGO")
+    .eq("status", "realizada")
+    .is("deleted_at", null)
+    .order("assembly_date", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    logger.error("Erro ao consultar mandato vigente", {
+      error: error.message,
+      condominiumId,
+    });
+    return { ok: false, error: "Não foi possível consultar o mandato vigente." };
+  }
+
+  if (!data) return { ok: true, data: null };
+
+  return {
+    ok: true,
+    data: {
+      assemblyId: data.id,
+      condominiumId: data.condominium_id,
+      assemblyType: data.type,
+      assemblyDate: data.assembly_date,
+      mandateMonths: data.mandate_months,
+      mandateStart: data.mandate_start,
+      mandateEnd: data.mandate_end,
+    },
+  };
 }

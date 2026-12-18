@@ -12,6 +12,7 @@ import {
   FileBarChart,
   FileSpreadsheet,
   Home,
+  KeyRound,
   LogOut,
   Menu,
   PackageCheck,
@@ -82,6 +83,12 @@ const NAV_ITEMS: NavItem[] = [
     href: "/assembleias",
     label: "Assembleias",
     icon: CalendarDays,
+    roles: ["admin", "gestor", "operador"],
+  },
+  {
+    href: "/certificados",
+    label: "Certificados",
+    icon: KeyRound,
     roles: ["admin", "gestor", "operador"],
   },
   {

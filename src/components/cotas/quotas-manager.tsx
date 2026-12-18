@@ -2,10 +2,9 @@
 
 import { useState, useTransition } from "react";
 import {
-  Building2,
   CheckCircle2,
   ChevronUp,
-  Clock,
+  FileSpreadsheet,
   Pencil,
   Plus,
   Search,
@@ -20,7 +19,6 @@ import {
 } from "@/app/(dashboard)/operations-actions";
 import { formatDateBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
-import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -35,13 +33,6 @@ function getTodayIsoSaoPaulo(): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-}
-
-function getNextMonthIso(isoDate: string): string {
-  const [y, m] = isoDate.split("-").map(Number);
-  if (!y || !m) return isoDate.slice(0, 7);
-  const dt = new Date(Date.UTC(y, m, 1)); // m is 1-based, so UTC(y, m, 1) is next month
-  return dt.toISOString().slice(0, 7);
 }
 
 function formatMonthLabel(ym: string): string {
@@ -69,7 +60,7 @@ export function QuotasManager({
   condominiums: CondominiumRow[];
 }) {
   const todayIso = getTodayIsoSaoPaulo();
-  const defaultTargetMonth = getNextMonthIso(todayIso);
+  const defaultTargetMonth = todayIso.slice(0, 7);
 
   const [items, setItems] = useState(initialItems);
   const [selectedMonth, setSelectedMonth] = useState(defaultTargetMonth);
@@ -249,114 +240,111 @@ export function QuotasManager({
     counts.todos > 0 ? Math.round((counts.recebidas / counts.todos) * 100) : 0;
 
   return (
-    <div className="space-y-4">
-      <BentoKpiGrid
-        columns={3}
-        items={[
-          {
-            label: "Condomínios no Mês",
-            value: counts.todos,
-            hint: formatMonthLabel(selectedMonth),
-            icon: Building2,
-            tone: "slate",
-          },
-          {
-            label: "Cotas Recebidas",
-            value: counts.recebidas,
-            hint: `${receivedPct}% recebidas da gráfica`,
-            icon: CheckCircle2,
-            tone: "orange",
-            progressPct: receivedPct,
-          },
-          {
-            label: "Cotas Pendentes",
-            value: counts.pendente,
-            hint: counts.pendente === 0 ? "Mês 100% concluído" : "Aguardando recebimento",
-            icon: Clock,
-            tone: counts.pendente > 0 ? "amber" : "emerald",
-          },
-        ]}
-      />
-
-      {/* Barra superior: Abas + Seletor de Mês + Botão de Cadastro */}
-      <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
-          {(
-            [
-              { key: "todos", label: "Todos" },
-              { key: "pendente", label: "Pendente" },
-              { key: "recebidas", label: "Recebidas" },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setStatusFilter(tab.key);
-                  setCurrentPage(1);
-                }}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:py-1.5 ${
-                  active
-                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
-                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
-                }`}
-              >
-                {tab.label}
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-700"
-                  }`}
-                >
-                  {counts[tab.key]}
+    <div className="space-y-5">
+      {/* Banner Hero Laranja */}
+      <section
+        className="grid grid-cols-1 items-center gap-6 rounded-2xl p-6 text-white shadow-xs lg:grid-cols-12"
+        style={{
+          background: "linear-gradient(135deg, #C2410C 0%, #9A3412 100%)",
+        }}
+      >
+        <div className="flex flex-col gap-4 lg:col-span-7">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[#C2410C]">
+              <FileSpreadsheet className="h-5 w-5" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-bold tracking-tight text-white">
+                  Controle de Cotas Mensais
+                </h1>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-[#C2410C] tabular-nums">
+                  {counts.todos} condomínios
                 </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-medium text-slate-500">
-              Cotas de:
-            </span>
-            <Input
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => {
-                if (e.target.value) {
-                  setSelectedMonth(e.target.value);
-                  setCurrentPage(1);
-                }
-              }}
-              title="Mês de referência das cotas"
-              className="h-8 w-40 text-xs"
-            />
+              </div>
+              <p className="text-xs text-white/90">
+                Cotas recebidas e pendentes por condomínio (mês vigente).
+              </p>
+            </div>
           </div>
 
-          <Button
-            type="button"
-            size="sm"
-            variant={showCreateForm ? "outline" : "default"}
-            onClick={() => setShowCreateForm((prev) => !prev)}
-          >
-            {showCreateForm ? (
-              <>
-                <ChevronUp className="h-4 w-4" />
-                Ocultar
-              </>
-            ) : (
-              <>
-                <Plus className="h-4 w-4" />
-                Registrar Recebimento
-              </>
-            )}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <label className="inline-flex items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-slate-900">
+              <span className="text-slate-500">Cotas de:</span>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setSelectedMonth(e.target.value);
+                    setCurrentPage(1);
+                  }
+                }}
+                aria-label="Mês de referência das cotas"
+                className="border-0 bg-transparent p-0 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-0"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setShowCreateForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#C2410C] transition-colors hover:bg-[#FFF7ED]"
+            >
+              {showCreateForm ? (
+                <>
+                  <ChevronUp className="h-4 w-4" />
+                  Ocultar
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4" />
+                  Registrar Recebimento
+                </>
+              )}
+            </button>
+          </div>
         </div>
-      </div>
+
+        <div className="flex flex-col gap-4 lg:col-span-5 lg:border-l lg:border-white/20 lg:pl-6">
+          <div className="grid grid-cols-3 gap-4">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-semibold text-white/85">No Mês</span>
+              <p className="text-3xl font-bold text-white tabular-nums">
+                {counts.todos}
+              </p>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-semibold text-white/85">Recebidas</span>
+              <p className="text-3xl font-bold text-white tabular-nums">
+                {counts.recebidas}
+              </p>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-semibold text-white/85">Pendentes</span>
+              <p className="text-3xl font-bold text-white tabular-nums">
+                {counts.pendente}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-white/90">
+              <span>Progresso da gráfica</span>
+              <span className="tabular-nums">{receivedPct}% recebidas</span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/20">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${receivedPct}%`,
+                  backgroundImage:
+                    "repeating-linear-gradient(-45deg, #F97316, #F97316 6px, #FB923C 6px, #FB923C 12px)",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Formulário recolhível compacto */}
       {showCreateForm && (
@@ -481,22 +469,69 @@ export function QuotasManager({
         </div>
       )}
 
-      {/* Busca rápida por condomínio */}
-      <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-        <Input
-          placeholder="Filtrar condomínio..."
-          value={searchTerm}
-          onChange={(e) => {
-            setSearchTerm(e.target.value);
-            setCurrentPage(1);
-          }}
-          className="h-9 bg-white pl-8 text-sm"
-        />
-      </div>
+      {/* Card Principal: Toolbar + Tabela + Rodapé */}
+      <section className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 p-5">
+          <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto py-0.5 sm:flex-wrap">
+            {(
+              [
+                { key: "todos", label: "Todos" },
+                { key: "pendente", label: "Pendente" },
+                { key: "recebidas", label: "Recebidas" },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(tab.key);
+                    setCurrentPage(1);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? "bg-[#C2410C] text-white"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {tab.label}
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                      active
+                        ? "bg-white text-[#C2410C]"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {counts[tab.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Lista Mobile em Cards (sem scroll horizontal) */}
-      <div className="space-y-2.5 md:hidden">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative min-w-[240px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                type="search"
+                placeholder="Filtrar condomínio..."
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="h-9 bg-slate-50/70 pl-9 text-sm"
+              />
+            </div>
+            <span className="text-xs text-slate-500 tabular-nums">
+              Mostrando {paginated.length} de {visible.length} condomínios
+            </span>
+          </div>
+        </div>
+
+        {/* Lista Mobile em Cards (sem scroll horizontal) */}
+        <div className="space-y-2.5 p-3.5 md:hidden">
         {visible.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-400">
             Nenhum condomínio encontrado para este filtro.
@@ -574,17 +609,17 @@ export function QuotasManager({
       </div>
 
       {/* Tabela limpa (Desktop) */}
-      <div className="hidden overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] md:block">
+      <div className="hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-2.5">Condomínio</th>
-                <th className="px-4 py-2.5">Mês Ref.</th>
-                <th className="px-4 py-2.5 text-center">Recebidas</th>
-                <th className="px-4 py-2.5">Vencimento</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5 text-right">Ações</th>
+                <th className="px-5 py-3">Condomínio</th>
+                <th className="px-4 py-3">Mês Ref.</th>
+                <th className="px-4 py-3 text-center">Recebidas</th>
+                <th className="px-4 py-3 text-center">Vencimento</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-5 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -592,7 +627,7 @@ export function QuotasManager({
                 <tr>
                   <td
                     colSpan={6}
-                    className="px-4 py-8 text-center text-sm text-slate-400"
+                    className="px-5 py-8 text-center text-sm text-slate-400"
                   >
                     Nenhum condomínio encontrado para este filtro.
                   </td>
@@ -600,7 +635,7 @@ export function QuotasManager({
               ) : (
                 paginated.map(({ condominium, record, isReceived }) => (
                   <tr key={condominium.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-2.5 font-medium text-slate-900">
+                    <td className="px-5 py-3.5 font-semibold text-slate-900">
                       {condominium.name}
                       {record?.notes && (
                         <div className="text-xs font-normal text-slate-500">
@@ -608,24 +643,24 @@ export function QuotasManager({
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-700">
+                    <td className="px-4 py-3.5 font-mono text-xs text-slate-500 tabular-nums">
                       {selectedMonth}
                     </td>
-                    <td className="px-4 py-2.5 text-center font-mono text-sm font-semibold text-slate-900">
+                    <td className="px-4 py-3.5 text-center font-mono text-sm font-semibold text-slate-900 tabular-nums">
                       {record ? record.received_qty : 0}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-700">
+                    <td className="px-4 py-3.5 text-center text-slate-600 tabular-nums">
                       {record
                         ? formatDateBR(`${record.due_date}T12:00:00Z`)
                         : "—"}
                     </td>
-                    <td className="px-4 py-2.5">
+                    <td className="px-4 py-3.5">
                       <Badge variant={isReceived ? "success" : "danger"}>
                         {isReceived ? "Recebidas" : "Pendente"}
                       </Badge>
                     </td>
-                    <td className="px-4 py-2.5 text-right">
-                      <div className="inline-flex items-center gap-1">
+                    <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -641,7 +676,7 @@ export function QuotasManager({
                               ? "Editar recebimento"
                               : "Registrar recebimento"
                           }
-                          className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-orange-50 hover:text-orange-600"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#F97316] hover:text-[#C2410C]"
                         >
                           <Pencil className="h-3.5 w-3.5" />
                           {record ? "Editar" : "Receber"}
@@ -652,7 +687,7 @@ export function QuotasManager({
                             onClick={() => handleDelete(record.id)}
                             disabled={isPending}
                             title="Remover recebimento"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -668,14 +703,17 @@ export function QuotasManager({
       </div>
 
       {visible.length > 0 && (
-        <PaginationBar
-          totalItems={visible.length}
-          currentPage={safePage}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={setPageSize}
-        />
+        <div className="border-t border-slate-200 bg-slate-50/50 px-5 py-2.5">
+          <PaginationBar
+            totalItems={visible.length}
+            currentPage={safePage}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={setPageSize}
+          />
+        </div>
       )}
+      </section>
 
       {/* Modal rápido de registro / edição */}
       {modalTarget && (

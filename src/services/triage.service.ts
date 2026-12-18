@@ -28,8 +28,18 @@ export interface TriageSearchFilters {
   condominiumId?: string;
   query?: string;
   date?: string;
+  dueDate?: string;
   amount?: number | null;
   treatmentStatus?: "todos" | "em_aberto" | "tratado";
+  limit?: number;
+}
+
+export interface PaginatedTriageSearchResult {
+  items: TriageDocumentSearchItem[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 }
 
 const TRIAGE_ROLES = new Set(["admin", "gestor", "operador"]);
@@ -173,6 +183,7 @@ export async function listDocumentsByBatch(
       status: row.status,
       sent_on: row.sent_on,
       notes: row.notes,
+      barcode: (row as { barcode?: string | null }).barcode ?? null,
       created_at: row.created_at,
       updated_at: row.updated_at,
       created_by: row.created_by,
@@ -184,9 +195,72 @@ export async function listDocumentsByBatch(
   return { ok: true, data: mapped };
 }
 
+export interface DuplicateBarcodeMatch {
+  id: string;
+  triage_batch_id: string;
+  received_on: string;
+  due_date: string;
+  amount: number;
+  condominium_name: string;
+}
+
+export interface AddDocumentResult extends ServiceResult<DocumentRow> {
+  duplicate?: DuplicateBarcodeMatch;
+}
+
+export async function findDuplicateDocumentByBarcode(
+  barcode: string,
+): Promise<ServiceResult<DuplicateBarcodeMatch | null>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  const digits = barcode.replace(/\D/g, "");
+  if (!digits) return { ok: true, data: null };
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("documents")
+    .select("id, triage_batch_id, received_on, due_date, amount, condominiums(name)")
+    .eq("organization_id", session.organization.id)
+    .eq("barcode", digits)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") {
+      return { ok: true, data: null };
+    }
+    logger.error("Erro ao verificar duplicidade de boleto", {
+      organizationId: session.organization.id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível verificar duplicidade." };
+  }
+
+  if (!data) return { ok: true, data: null };
+
+  const condo = data.condominiums as unknown as { name: string } | null;
+  return {
+    ok: true,
+    data: {
+      id: data.id,
+      triage_batch_id: data.triage_batch_id,
+      received_on: data.received_on,
+      due_date: data.due_date,
+      amount: Number(data.amount),
+      condominium_name: condo?.name ?? "Condomínio",
+    },
+  };
+}
+
 export async function addDocumentToBatch(
   rawInput: DocumentInput,
-): Promise<ServiceResult<DocumentRow>> {
+  options?: { allowDuplicate?: boolean },
+): Promise<AddDocumentResult> {
   const session = await getCurrentSessionContext();
   if (!session) {
     return { ok: false, error: "Sessão expirada. Faça login novamente." };
@@ -225,7 +299,18 @@ export async function addDocumentToBatch(
     };
   }
 
-  const { data, error } = await supabase
+  if (parsed.data.barcode && !options?.allowDuplicate) {
+    const dupRes = await findDuplicateDocumentByBarcode(parsed.data.barcode);
+    if (dupRes.ok && dupRes.data) {
+      return {
+        ok: false,
+        duplicate: dupRes.data,
+        error: `Este boleto já foi lançado em ${dupRes.data.received_on} para ${dupRes.data.condominium_name}.`,
+      };
+    }
+  }
+
+  let { data, error } = await supabase
     .from("documents")
     .insert({
       organization_id: session.organization.id,
@@ -238,14 +323,36 @@ export async function addDocumentToBatch(
       due_date: parsed.data.due_date,
       amount: parsed.data.amount,
       notes: parsed.data.notes,
+      barcode: parsed.data.barcode ?? null,
     })
     .select("*")
     .single();
 
-  if (error) {
+  if (error && (error.code === "42703" || error.code === "PGRST204")) {
+    const fallback = await supabase
+      .from("documents")
+      .insert({
+        organization_id: session.organization.id,
+        created_by: session.userId,
+        triage_batch_id: parsed.data.triage_batch_id,
+        condominium_id: parsed.data.condominium_id,
+        type: parsed.data.type,
+        reference_month: parsed.data.reference_month,
+        received_on: parsed.data.received_on,
+        due_date: parsed.data.due_date,
+        amount: parsed.data.amount,
+        notes: parsed.data.notes,
+      })
+      .select("*")
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error || !data) {
     logger.error("Erro ao registrar documento na triagem", {
       organizationId: session.organization.id,
-      error: error.message,
+      error: error?.message,
     });
     return { ok: false, error: "Não foi possível registrar o documento." };
   }
@@ -411,6 +518,8 @@ export async function searchTriageDocuments(
     return { ok: false, error: "Sessão expirada. Faça login novamente." };
   }
 
+  const safeLimit = Math.max(1, Math.min(200, filters.limit ?? 50));
+
   const supabase = await createSupabaseServerClient();
   let query = supabase
     .from("documents")
@@ -418,7 +527,7 @@ export async function searchTriageDocuments(
     .is("deleted_at", null)
     .order("received_on", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(200);
+    .limit(safeLimit);
 
   if (filters.condominiumId) {
     query = query.eq("condominium_id", filters.condominiumId);
@@ -426,6 +535,10 @@ export async function searchTriageDocuments(
 
   if (filters.date) {
     query = query.eq("received_on", filters.date);
+  }
+
+  if (filters.dueDate) {
+    query = query.eq("due_date", filters.dueDate);
   }
 
   if (
@@ -474,6 +587,7 @@ export async function searchTriageDocuments(
         status: row.status,
         sent_on: row.sent_on,
         notes: row.notes,
+        barcode: (row as { barcode?: string | null }).barcode ?? null,
         created_at: row.created_at,
         updated_at: row.updated_at,
         created_by: row.created_by,
@@ -502,6 +616,143 @@ export async function searchTriageDocuments(
     });
 
   return { ok: true, data: mapped };
+}
+
+/**
+ * Busca paginada no servidor (.range + count exact) para evitar carregar todos os lançamentos.
+ */
+export async function searchTriageDocumentsPaginated(
+  filters: TriageSearchFilters & { page?: number; pageSize?: number } = {},
+): Promise<ServiceResult<PaginatedTriageSearchResult>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+
+  const page = Math.max(1, Math.floor(filters.page ?? 1));
+  const pageSize = Math.max(1, Math.min(100, Math.floor(filters.pageSize ?? 20)));
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  const supabase = await createSupabaseServerClient();
+  const normalizedQuery = filters.query?.trim() ?? "";
+
+  // Se houver texto de busca, resolve IDs de condomínios correspondentes para filtrar no banco
+  let matchingCondoIds: string[] = [];
+  if (normalizedQuery) {
+    const safePattern = normalizedQuery.replace(/[,%()]/g, " ").trim();
+    if (safePattern) {
+      const { data: matchedCondos } = await supabase
+        .from("condominiums")
+        .select("id")
+        .ilike("name", `%${safePattern}%`)
+        .is("deleted_at", null)
+        .limit(50);
+      matchingCondoIds = (matchedCondos ?? []).map((c) => c.id);
+    }
+  }
+
+  let query = supabase
+    .from("documents")
+    .select("*, condominiums(name), triage_batches(batch_date, status)", {
+      count: "exact",
+    })
+    .is("deleted_at", null)
+    .order("received_on", { ascending: false })
+    .order("created_at", { ascending: false });
+
+  if (filters.condominiumId) {
+    query = query.eq("condominium_id", filters.condominiumId);
+  }
+  if (filters.date) {
+    query = query.eq("received_on", filters.date);
+  }
+  if (filters.dueDate) {
+    query = query.eq("due_date", filters.dueDate);
+  }
+  if (
+    typeof filters.amount === "number" &&
+    Number.isFinite(filters.amount) &&
+    filters.amount >= 0
+  ) {
+    query = query
+      .gte("amount", Number((filters.amount - 0.005).toFixed(2)))
+      .lte("amount", Number((filters.amount + 0.005).toFixed(2)));
+  }
+  if (filters.treatmentStatus === "tratado") {
+    query = query.eq("status", "arquivado");
+  } else if (filters.treatmentStatus === "em_aberto") {
+    query = query.neq("status", "arquivado");
+  }
+  if (normalizedQuery) {
+    const safePattern = normalizedQuery.replace(/[,%()]/g, " ").trim();
+    if (matchingCondoIds.length > 0 && safePattern) {
+      query = query.or(
+        `notes.ilike.%${safePattern}%,condominium_id.in.(${matchingCondoIds.join(",")})`,
+      );
+    } else if (safePattern) {
+      query = query.ilike("notes", `%${safePattern}%`);
+    }
+  }
+
+  const { data, error, count } = await query.range(from, to);
+
+  if (error) {
+    logger.error("Erro ao paginar lançamentos da triagem", {
+      organizationId: session.organization.id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível consultar os lançamentos." };
+  }
+
+  const items: TriageDocumentSearchItem[] = (data ?? []).map((row) => {
+    const condo = row.condominiums as unknown as { name: string } | null;
+    const batch = row.triage_batches as unknown as {
+      batch_date: string;
+      status: "aberto" | "fechado";
+    } | null;
+
+    const batchStatus = batch?.status ?? "aberto";
+    const isTreated = batchStatus === "fechado" || row.status === "arquivado";
+
+    return {
+      id: row.id,
+      organization_id: row.organization_id,
+      triage_batch_id: row.triage_batch_id,
+      condominium_id: row.condominium_id,
+      type: row.type,
+      reference_month: row.reference_month,
+      received_on: row.received_on,
+      due_date: row.due_date,
+      amount: Number(row.amount),
+      status: row.status,
+      sent_on: row.sent_on,
+      notes: row.notes,
+      barcode: (row as { barcode?: string | null }).barcode ?? null,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      created_by: row.created_by,
+      deleted_at: row.deleted_at,
+      condominium_name: condo?.name ?? "Condomínio não identificado",
+      batch_date: batch?.batch_date ?? row.received_on,
+      batch_status: batchStatus,
+      is_treated: isTreated,
+    };
+  });
+
+  const totalCount = count ?? items.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+
+  return {
+    ok: true,
+    data: {
+      items,
+      totalCount,
+      page,
+      pageSize,
+      totalPages,
+    },
+  };
 }
 
 export interface UpdateDocumentInput {

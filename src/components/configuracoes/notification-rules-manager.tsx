@@ -4,7 +4,9 @@ import { useState, useTransition } from "react";
 import { AlertTriangle, BellRing, Mail, ShieldAlert } from "lucide-react";
 import type { NotificationRuleRow } from "@/src/services/settings.service";
 import type { AlertDispatchRow } from "@/src/services/notifications.service";
+import type { ReportRecipientRow } from "@/src/services/report.service";
 import { saveNotificationRuleAction } from "@/app/(dashboard)/configuracoes/actions";
+import { normalizeRecipientTopics, type EmailTopic } from "@/src/lib/email-topics";
 import { formatDateBR } from "@/src/lib/format";
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
@@ -15,9 +17,10 @@ const EVENT_LABELS: Record<string, string> = {
   insurance_due: "Vencimento de Seguro",
   sindico_mandate: "Mandato de Síndico",
   assembly_notice: "Prazo de Edital de Assembleia",
-  ago_expected: "Próxima AGO Esperada (12m)",
+  ago_expected: "Próxima AGO Esperada",
   quota_overdue: "Cota Atrasada",
-  digital_certificate: "Certificado Digital (Stub · Prioridade 2)",
+  certificate_expiring: "Vencimento de Certificado Digital",
+  digital_certificate: "Certificado Digital (Legado)",
 };
 
 const DEFAULT_DAYS_BY_EVENT: Record<string, string> = {
@@ -26,14 +29,17 @@ const DEFAULT_DAYS_BY_EVENT: Record<string, string> = {
   assembly_notice: "15, 7, 3, 0",
   ago_expected: "60, 30, 15, 0",
   quota_overdue: "5, 0",
+  certificate_expiring: "30",
 };
 
 export function NotificationRulesManager({
   initialRules,
   initialDispatches = [],
+  recipients = [],
 }: {
   initialRules: NotificationRuleRow[];
   initialDispatches?: AlertDispatchRow[];
+  recipients?: ReportRecipientRow[];
 }) {
   const [rules, setRules] = useState(initialRules);
   const [selectedEvent, setSelectedEvent] = useState("insurance_due");
@@ -192,8 +198,11 @@ export function NotificationRulesManager({
               <option value="insurance_due">Vencimento de Seguro</option>
               <option value="sindico_mandate">Mandato de Síndico</option>
               <option value="assembly_notice">Prazo de Edital de Assembleia</option>
-              <option value="ago_expected">Próxima AGO Esperada (12m)</option>
+              <option value="ago_expected">Próxima AGO Esperada</option>
               <option value="quota_overdue">Cota Atrasada</option>
+              <option value="certificate_expiring">
+                Vencimento de Certificado Digital
+              </option>
             </select>
           </div>
           <div className="space-y-1">
@@ -286,29 +295,45 @@ export function NotificationRulesManager({
               Nenhuma regra personalizada salva ainda (usando padrões automáticos).
             </p>
           ) : (
-            rules.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => handleSelectEvent(r.event_type)}
-                className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-orange-50/25"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-slate-900">
-                    {EVENT_LABELS[r.event_type] ?? r.event_type}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    Marcos: {r.days_before.join(", ")} dias · Perfil:{" "}
-                    <span className="font-medium text-slate-700">
-                      {r.target_role}
-                    </span>
-                  </p>
-                </div>
-                <Badge variant={r.active ? "success" : "muted"}>
-                  {r.active ? "Ativa" : "Inativa"}
-                </Badge>
-              </button>
-            ))
+            rules.map((r) => {
+              const subscribed = recipients.filter((rec) =>
+                normalizeRecipientTopics(rec.topics).includes(
+                  r.event_type as EmailTopic,
+                ),
+              );
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => handleSelectEvent(r.event_type)}
+                  className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-orange-50/25"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-slate-900">
+                      {EVENT_LABELS[r.event_type] ?? r.event_type}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Marcos: {r.days_before.join(", ")} dias ·{" "}
+                      {subscribed.length > 0 ? (
+                        <span className="font-medium text-[#c2410c]">
+                          {subscribed.length} destinatário(s) selecionado(s)
+                        </span>
+                      ) : (
+                        <>
+                          Fallback:{" "}
+                          <span className="font-medium text-slate-700">
+                            {r.target_role}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <Badge variant={r.active ? "success" : "muted"}>
+                    {r.active ? "Ativa" : "Inativa"}
+                  </Badge>
+                </button>
+              );
+            })
           )}
 
           {/* Stub explícito da Prioridade 2 */}

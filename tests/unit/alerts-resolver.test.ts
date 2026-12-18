@@ -112,7 +112,7 @@ describe("unified alert resolvers", () => {
     expect(alerts[1]).toMatchObject({ entityId: "a1", milestoneDays: 7 });
   });
 
-  it("calcula próxima AGO esperada 12 meses após última AGO realizada", () => {
+  it("calcula próxima AGO esperada com fallback de 12 meses quando não há mandato", () => {
     const assemblies: AlertAssemblyInput[] = [
       {
         id: "ago-old",
@@ -136,6 +136,96 @@ describe("unified alert resolvers", () => {
     expect(alerts[0]).toMatchObject({
       condominiumId: "c2",
       targetDate: "2027-01-15",
+      milestoneDays: 30,
+    });
+  });
+
+  it("usa mandateEnd da última AGO realizada para mandatos de 12, 24 e 36 meses", () => {
+    const assemblies12: AlertAssemblyInput[] = [
+      {
+        id: "ago-12",
+        condominiumId: "c1",
+        condominiumName: "Cerejeira",
+        type: "AGO",
+        assemblyDate: "2026-01-15",
+        noticeDeadline: "2026-01-05",
+        status: "realizada",
+        mandateMonths: 12,
+        mandateEnd: "2027-01-15", // 30d em 2026-12-16
+      },
+    ];
+    const alerts12 = resolveNextAgoAlerts({
+      condos,
+      assemblies: assemblies12,
+      todayIso: "2026-12-16",
+      mode: "dispatch",
+    });
+    expect(alerts12).toHaveLength(1);
+    expect(alerts12[0]).toMatchObject({
+      condominiumId: "c1",
+      targetDate: "2027-01-15",
+      milestoneDays: 30,
+    });
+
+    const assemblies24: AlertAssemblyInput[] = [
+      {
+        id: "ago-24",
+        condominiumId: "c1",
+        condominiumName: "Cerejeira",
+        type: "AGO",
+        assemblyDate: "2026-01-15",
+        noticeDeadline: "2026-01-05",
+        status: "realizada",
+        mandateMonths: 24,
+        mandateEnd: "2028-01-15",
+      },
+    ];
+    // Em 2026-12-16 (11 meses depois), não deve disparar pois mandato é de 24m
+    expect(
+      resolveNextAgoAlerts({
+        condos,
+        assemblies: assemblies24,
+        todayIso: "2026-12-16",
+        mode: "dispatch",
+      }),
+    ).toHaveLength(0);
+    // Em 2027-12-16 (faltam 30d para 2028-01-15), deve disparar
+    const alerts24 = resolveNextAgoAlerts({
+      condos,
+      assemblies: assemblies24,
+      todayIso: "2027-12-16",
+      mode: "dispatch",
+    });
+    expect(alerts24).toHaveLength(1);
+    expect(alerts24[0]).toMatchObject({
+      condominiumId: "c1",
+      targetDate: "2028-01-15",
+      milestoneDays: 30,
+    });
+
+    const assemblies36: AlertAssemblyInput[] = [
+      {
+        id: "ago-36",
+        condominiumId: "c2",
+        condominiumName: "Aiuka",
+        type: "AGO",
+        assemblyDate: "2026-01-15",
+        noticeDeadline: "2026-01-05",
+        status: "realizada",
+        mandateMonths: 36,
+        mandateEnd: "2029-01-15",
+      },
+    ];
+    const alerts36 = resolveNextAgoAlerts({
+      condos,
+      assemblies: assemblies36,
+      todayIso: "2028-12-16", // faltam 30d para 2029-01-15
+      mode: "dispatch",
+    });
+    expect(alerts36).toHaveLength(1);
+    expect(alerts36[0]).toMatchObject({
+      condominiumId: "c2",
+      targetDate: "2029-01-15",
       milestoneDays: 30,
     });
   });

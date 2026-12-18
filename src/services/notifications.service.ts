@@ -2,6 +2,7 @@ import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 import { createSmtpTransporter } from "@/src/lib/mailer";
 import { formatDateBR } from "@/src/lib/format";
+import { normalizeRecipientTopics } from "@/src/lib/email-topics";
 import { logger } from "@/src/lib/logger";
 import type { AppRole, Database } from "@/src/lib/database.types";
 import {
@@ -9,16 +10,20 @@ import {
   getTodayIsoSaoPaulo,
   groupAlertsByRecipient,
   resolveAssemblyNoticeAlerts,
+  resolveCertificateExpiringAlerts,
   resolveDigitalCertificateAlerts,
   resolveInsuranceAlerts,
   resolveNextAgoAlerts,
   resolveSindicoMandateAlerts,
   type AlertAssemblyInput,
+  type AlertCertificateInput,
   type AlertCondoInput,
   type AlertPolicyInput,
   type ResolvedAlertItem,
   type UnifiedAlertType,
 } from "@/src/lib/alerts-resolver";
+import { CERTIFICATE_DOCUMENT_KINDS } from "@/src/schemas/certificate.schema";
+import { getCondoCode } from "@/src/lib/condominium-format";
 
 export type AlertDispatchRow =
   Database["public"]["Tables"]["alert_dispatches"]["Row"];
@@ -48,13 +53,15 @@ const DEFAULT_ROLE_BY_TYPE: Record<UnifiedAlertType, AppRole> = {
   sindico_mandate: "gestor",
   assembly_notice: "operador",
   ago_expected: "gestor",
+  certificate_expiring: "gestor",
 };
 
 const TYPE_HEADING: Record<UnifiedAlertType, string> = {
   insurance_due: "Apólices de Seguro",
   sindico_mandate: "Mandatos de Síndico",
   assembly_notice: "Prazos de Edital de Assembleia",
-  ago_expected: "Próxima AGO Esperada (12 meses)",
+  ago_expected: "Próxima AGO Esperada",
+  certificate_expiring: "Certificados Digitais a Vencer",
 };
 
 function escapeHtml(value: string): string {
@@ -180,6 +187,8 @@ export async function sendUnifiedAlertsForOrganization(params: {
     { data: policiesRaw },
     { data: assembliesRaw },
     { data: profilesRaw },
+    { data: recipientsRaw },
+    { data: certificatesRaw },
   ] = await Promise.all([
     admin
       .from("organizations")
@@ -208,7 +217,7 @@ export async function sendUnifiedAlertsForOrganization(params: {
     admin
       .from("assemblies")
       .select(
-        "id, condominium_id, type, assembly_date, notice_deadline, status, condominiums(name)",
+        "id, condominium_id, type, assembly_date, notice_deadline, status, mandate_months, mandate_end, condominiums(name)",
       )
       .eq("organization_id", params.organizationId)
       .is("deleted_at", null),
@@ -217,6 +226,19 @@ export async function sendUnifiedAlertsForOrganization(params: {
       .select("email, role, active")
       .eq("organization_id", params.organizationId)
       .eq("active", true)
+      .is("deleted_at", null),
+    admin
+      .from("report_recipients")
+      .select("*")
+      .eq("organization_id", params.organizationId)
+      .eq("active", true)
+      .is("deleted_at", null),
+    admin
+      .from("digital_certificates")
+      .select(
+        "id, condominium_id, sindico_name, expires_at, status, condominiums(name, external_code), assemblies(minutes_path, minutes_share_url)",
+      )
+      .eq("organization_id", params.organizationId)
       .is("deleted_at", null),
   ]);
 
@@ -261,6 +283,8 @@ export async function sendUnifiedAlertsForOrganization(params: {
     assemblyDate: a.assembly_date,
     noticeDeadline: a.notice_deadline,
     status: a.status,
+    mandateMonths: a.mandate_months,
+    mandateEnd: a.mandate_end,
   }));
 
   const enabledType = (t: UnifiedAlertType): boolean => {
@@ -322,6 +346,87 @@ export async function sendUnifiedAlertsForOrganization(params: {
         assemblies,
         todayIso,
         milestones: resolveMilestonesOrDefault(r?.days_before, "ago_expected"),
+        mode,
+      }),
+    );
+  }
+
+  if (enabledType("certificate_expiring") && (certificatesRaw?.length ?? 0) > 0) {
+    const certIds = (certificatesRaw ?? []).map((c) => c.id);
+    const [{ data: certDocs }, { data: certTxs }] = await Promise.all([
+      admin
+        .from("certificate_documents")
+        .select("certificate_id, kind")
+        .in("certificate_id", certIds)
+        .is("deleted_at", null),
+      admin
+        .from("certificate_transmissions")
+        .select("certificate_id, status, created_at")
+        .in("certificate_id", certIds)
+        .order("created_at", { ascending: false }),
+    ]);
+
+    const docsMap = new Map<string, Set<string>>();
+    for (const d of certDocs ?? []) {
+      const s = docsMap.get(d.certificate_id) ?? new Set<string>();
+      s.add(d.kind);
+      docsMap.set(d.certificate_id, s);
+    }
+
+    const latestTxMap = new Map<string, string>();
+    for (const tx of certTxs ?? []) {
+      if (!latestTxMap.has(tx.certificate_id)) {
+        latestTxMap.set(tx.certificate_id, tx.status);
+      }
+    }
+
+    const certInputs: AlertCertificateInput[] = (certificatesRaw ?? []).map(
+      (c) => {
+        const condo = c.condominiums as unknown as {
+          name: string;
+          external_code: string | null;
+        } | null;
+        const asm = c.assemblies as unknown as {
+          minutes_path: string | null;
+          minutes_share_url: string | null;
+        } | null;
+        const present = new Set(docsMap.get(c.id) ?? []);
+        if (asm?.minutes_path || asm?.minutes_share_url) {
+          present.add("ata_registrada");
+        }
+        const missingDocsCount = CERTIFICATE_DOCUMENT_KINDS.filter(
+          (k) => !present.has(k),
+        ).length;
+        const txStatus = latestTxMap.get(c.id) ?? "nao_enviado";
+        return {
+          id: c.id,
+          condominiumId: c.condominium_id,
+          condominiumName: cleanCondoName(condo?.name),
+          condominiumCode: condo
+            ? getCondoCode({
+                name: condo.name,
+                external_code: condo.external_code,
+              } as Parameters<typeof getCondoCode>[0])
+            : "—",
+          sindicoName: c.sindico_name,
+          expiresAt: c.expires_at,
+          status: c.status,
+          missingDocsCount,
+          transmissionPending:
+            txStatus === "nao_enviado" || txStatus === "rejeitado",
+        };
+      },
+    );
+
+    const r = ruleMap.get("certificate_expiring");
+    allTriggered.push(
+      ...resolveCertificateExpiringAlerts({
+        certificates: certInputs,
+        todayIso,
+        milestones: resolveMilestonesOrDefault(
+          r?.days_before,
+          "certificate_expiring",
+        ),
         mode,
       }),
     );
@@ -420,6 +525,7 @@ export async function sendUnifiedAlertsForOrganization(params: {
     : [];
 
   const profiles = profilesRaw ?? [];
+  const activeRecipients = recipientsRaw ?? [];
   const fallbackEmails = Array.from(
     new Set(
       profiles
@@ -444,20 +550,35 @@ export async function sendUnifiedAlertsForOrganization(params: {
     let fallbackUsed = false;
 
     if (recipients.length === 0) {
-      const targetRole =
-        ruleMap.get(item.alertType)?.target_role ??
-        DEFAULT_ROLE_BY_TYPE[item.alertType];
-      recipients = Array.from(
-        new Set(
-          profiles
-            .filter((p) => p.role === targetRole)
-            .map((p) => p.email)
-            .filter(Boolean),
-        ),
-      );
-      if (recipients.length === 0) {
-        recipients = fallbackEmails;
-        fallbackUsed = recipients.length > 0;
+      // 1) Destinatários explícitos inscritos neste tipo de alerta
+      const explicitForType = activeRecipients
+        .filter((r) =>
+          normalizeRecipientTopics(
+            (r as { topics?: string[] | null }).topics,
+          ).includes(item.alertType),
+        )
+        .map((r) => r.email.toLowerCase())
+        .filter(Boolean);
+
+      if (explicitForType.length > 0) {
+        recipients = Array.from(new Set(explicitForType));
+      } else {
+        // 2) Fallback por perfil configurado na regra (e gestor/admin se vazio)
+        const targetRole =
+          ruleMap.get(item.alertType)?.target_role ??
+          DEFAULT_ROLE_BY_TYPE[item.alertType];
+        recipients = Array.from(
+          new Set(
+            profiles
+              .filter((p) => p.role === targetRole)
+              .map((p) => p.email)
+              .filter(Boolean),
+          ),
+        );
+        if (recipients.length === 0) {
+          recipients = fallbackEmails;
+          fallbackUsed = recipients.length > 0;
+        }
       }
     }
 

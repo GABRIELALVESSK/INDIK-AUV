@@ -402,7 +402,8 @@ export async function listShipments(): Promise<
     .is("deleted_at", null)
     .order("sent_on", { ascending: false })
     .order("scheduled_time", { ascending: true })
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .limit(500);
 
   if (error) {
     logger.error("Erro ao listar expedições", { error: error.message });

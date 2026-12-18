@@ -42,6 +42,7 @@ export function SettingsTabs({
   currentUserId,
 }: SettingsTabsProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("contas");
+  const [recipients, setRecipients] = useState(initialRecipients);
 
   const tabs: Array<{
     key: SettingsTab;
@@ -71,7 +72,7 @@ export function SettingsTabs({
       key: "destinatarios",
       label: "Destinatários & Avisos",
       icon: Mail,
-      count: initialRecipients.length,
+      count: recipients.length,
     },
   ];
 
@@ -129,7 +130,8 @@ export function SettingsTabs({
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
           <div className="min-w-0 xl:col-span-6">
             <RecipientsManager
-              initialRecipients={initialRecipients}
+              recipients={recipients}
+              onRecipientsChange={setRecipients}
               accounts={initialAccounts}
             />
           </div>
@@ -137,6 +139,7 @@ export function SettingsTabs({
             <NotificationRulesManager
               initialRules={initialRules}
               initialDispatches={initialDispatches}
+              recipients={recipients}
             />
           </div>
         </div>

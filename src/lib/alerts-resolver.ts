@@ -2,7 +2,8 @@ export type UnifiedAlertType =
   | "insurance_due"
   | "sindico_mandate"
   | "assembly_notice"
-  | "ago_expected";
+  | "ago_expected"
+  | "certificate_expiring";
 
 export type AlertResolutionMode = "dispatch" | "radar" | "backfill";
 
@@ -55,6 +56,8 @@ export interface AlertAssemblyInput {
   assemblyDate: string;
   noticeDeadline: string | null;
   status: "agendada" | "convocada" | "realizada" | "cancelada";
+  mandateMonths?: number | null;
+  mandateEnd?: string | null;
 }
 
 export interface DigitalCertificateStubResult {
@@ -63,11 +66,24 @@ export interface DigitalCertificateStubResult {
   items: ResolvedAlertItem[];
 }
 
+export interface AlertCertificateInput {
+  id: string;
+  condominiumId: string;
+  condominiumName: string;
+  condominiumCode?: string;
+  sindicoName: string;
+  expiresAt: string | null;
+  status: "pendente" | "emitido" | "a_vencer" | "vencido" | "em_renovacao";
+  missingDocsCount?: number;
+  transmissionPending?: boolean;
+}
+
 export const DEFAULT_MILESTONES: Record<UnifiedAlertType, number[]> = {
   insurance_due: [60, 30, 15, 0],
   sindico_mandate: [45, 30, 15, 0, -7],
   assembly_notice: [15, 7, 3, 0],
   ago_expected: [60, 30, 15, 0],
+  certificate_expiring: [30],
 };
 
 /**
@@ -327,23 +343,89 @@ export function resolveNextAgoAlerts(params: {
     const lastAgo = lastAgoByCondo.get(c.id);
     if (!lastAgo) continue;
 
-    const expectedDate = addMonthsClampedIso(lastAgo.assemblyDate, 12);
+    const expectedDate =
+      lastAgo.mandateEnd ?? addMonthsClampedIso(lastAgo.assemblyDate, 12);
     const daysLeft = diffDaysIso(expectedDate, params.todayIso);
     const matchedList = selectMilestonesForMode(daysLeft, milestones, mode);
     for (const milestoneDays of matchedList) {
+      const detail = lastAgo.mandateEnd
+        ? `Fim do mandato em ${lastAgo.mandateEnd}${
+            lastAgo.mandateMonths ? ` (${lastAgo.mandateMonths}m)` : ""
+          } · Última AGO: ${lastAgo.assemblyDate}`
+        : `Última AGO realizada em ${lastAgo.assemblyDate} (regra padrão 12m)`;
       results.push({
         alertType: "ago_expected",
         entityId: c.id,
         condominiumId: c.id,
         condominiumName: c.name,
         title: `Próxima AGO Esperada · ${c.name}`,
-        detail: `Última AGO realizada em ${lastAgo.assemblyDate}`,
+        detail,
         dueDate: expectedDate,
         targetDate: expectedDate,
         daysLeft,
         milestoneDays,
         severity: daysLeft < 0 ? "danger" : "warning",
         href: "/assembleias",
+      });
+    }
+  }
+
+  return results.sort((a, b) => a.daysLeft - b.daysLeft);
+}
+
+/**
+ * Resolve alertas de vencimento de Certificado Digital do Síndico.
+ * Marco padrão: 30 dias antes do vencimento (configurável em notification_rules).
+ */
+export function resolveCertificateExpiringAlerts(params: {
+  certificates: AlertCertificateInput[];
+  todayIso: string;
+  milestones?: number[];
+  mode?: AlertResolutionMode;
+}): ResolvedAlertItem[] {
+  const milestones =
+    params.milestones && params.milestones.length > 0
+      ? params.milestones
+      : DEFAULT_MILESTONES.certificate_expiring;
+  const mode = params.mode ?? "dispatch";
+
+  const results: ResolvedAlertItem[] = [];
+  for (const cert of params.certificates) {
+    if (!cert.expiresAt) continue;
+    if (cert.status === "vencido" || cert.status === "pendente") continue;
+
+    const daysLeft = diffDaysIso(cert.expiresAt, params.todayIso);
+    const matchedList = selectMilestonesForMode(daysLeft, milestones, mode);
+    for (const milestoneDays of matchedList) {
+      const pendencies: string[] = [];
+      if (cert.missingDocsCount && cert.missingDocsCount > 0) {
+        pendencies.push(`${cert.missingDocsCount} doc(s) pendente(s)`);
+      }
+      if (cert.transmissionPending) {
+        pendencies.push("transmissão ao governo pendente");
+      }
+
+      const codePart =
+        cert.condominiumCode && cert.condominiumCode !== "—"
+          ? ` (${cert.condominiumCode})`
+          : "";
+      const detail = `Síndico: ${cert.sindicoName}${
+        pendencies.length > 0 ? ` · Pendências: ${pendencies.join(", ")}` : ""
+      }`;
+
+      results.push({
+        alertType: "certificate_expiring",
+        entityId: cert.id,
+        condominiumId: cert.condominiumId,
+        condominiumName: `${cert.condominiumName}${codePart}`,
+        title: `Certificado Digital · ${cert.condominiumName}${codePart}`,
+        detail,
+        dueDate: cert.expiresAt,
+        targetDate: cert.expiresAt,
+        daysLeft,
+        milestoneDays,
+        severity: daysLeft <= 7 ? "danger" : "warning",
+        href: "/certificados",
       });
     }
   }

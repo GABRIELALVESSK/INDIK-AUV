@@ -2,12 +2,9 @@
 
 import { useState, useTransition } from "react";
 import {
-  AlertTriangle,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Clock,
   ExternalLink,
   History,
   Mail,
@@ -18,7 +15,6 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { InsurancePolicyWithCondo } from "@/src/services/insurance.service";
 import {
@@ -420,114 +416,75 @@ export function InsuranceManager({
     statusCounts.todos > 0
       ? Math.round((statusCounts.vigente / statusCounts.todos) * 100)
       : 0;
+  const criticalPolicies = policiesWithStatus
+    .filter(
+      (p) =>
+        p.computedStatus.key === "vencido" ||
+        p.computedStatus.key === "alerta",
+    )
+    .sort((a, b) => a.end_date.localeCompare(b.end_date));
 
   return (
-    <div className="space-y-4">
-      <BentoKpiGrid
-        items={[
-          {
-            label: "Prêmio Total Segurado",
-            value: formatCurrencyBRL(totalPremium),
-            hint: `${statusCounts.todos} apólices cadastradas`,
-            icon: ShieldCheck,
-            tone: "orange",
-          },
-          {
-            label: "Apólices Vigentes",
-            value: statusCounts.vigente,
-            hint: `${validPct}% em conformidade`,
-            icon: CheckCircle2,
-            tone: "emerald",
-            progressPct: validPct,
-          },
-          {
-            label: "Em Alerta (≤ 30d)",
-            value: statusCounts.alerta,
-            hint: "Renovação próxima",
-            icon: Clock,
-            tone: "amber",
-          },
-          {
-            label: "Apólices Vencidas",
-            value: statusCounts.vencido,
-            hint: statusCounts.vencido > 0 ? "Ação imediata necessária" : "Nenhuma vencida",
-            icon: AlertTriangle,
-            tone: statusCounts.vencido > 0 ? "red" : "slate",
-          },
-        ]}
-      />
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        {/* Coluna Esquerda (8 cols): Cabeçalho, Filtros e Tabela */}
+        <div className="flex flex-col gap-5 lg:col-span-8">
+          <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF7ED] text-[#EA580C]">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                    Seguros e Apólices
+                  </h1>
+                  <span className="rounded-full border border-[#FED7AA] bg-[#FFF7ED] px-2.5 py-0.5 text-xs font-semibold text-[#C2410C] tabular-nums">
+                    {statusCounts.todos} apólices
+                  </span>
+                </div>
+                <p className="mt-0.5 text-sm text-slate-500">
+                  Controle de vigência, parcelas, PDF no Nextcloud e alertas automáticos.
+                </p>
+              </div>
+            </div>
 
-      <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
-          {(
-            [
-              { key: "todos", label: "Todos" },
-              { key: "vigente", label: "Vigente" },
-              { key: "alerta", label: "Alerta" },
-              { key: "vencido", label: "Vencido" },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
                 type="button"
-                onClick={() => {
-                  setStatusFilter(tab.key);
-                  setCurrentPage(1);
-                }}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:py-1.5 ${
-                  active
-                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
-                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
-                }`}
+                size="sm"
+                variant="outline"
+                disabled={isPending}
+                onClick={handleSendInsuranceAlerts}
               >
-                {tab.label}
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-700"
-                  }`}
-                >
-                  {statusCounts[tab.key]}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={isPending}
-            onClick={handleSendInsuranceAlerts}
-          >
-            <Mail className="h-4 w-4" />
-            {isPending ? "Enviando..." : "Enviar Avisos (E-mail)"}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={showCreateForm ? "outline" : "default"}
-            onClick={() => setShowCreateForm((prev) => !prev)}
-          >
-            {showCreateForm ? (
-              <>
-                <ChevronUp className="h-4 w-4" />
-                Ocultar Cadastro
-              </>
-            ) : (
-              <>
-                <Plus className="h-4 w-4" />
-                Nova Apólice
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
+                <Mail className="h-4 w-4" />
+                {isPending ? "Enviando..." : "Enviar Avisos"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={showCreateForm ? "outline" : "default"}
+                className={
+                  showCreateForm
+                    ? undefined
+                    : "bg-[#C2410C] text-white hover:bg-[#EA580C]"
+                }
+                onClick={() => setShowCreateForm((prev) => !prev)}
+              >
+                {showCreateForm ? (
+                  <>
+                    <ChevronUp className="h-4 w-4" />
+                    Ocultar Cadastro
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4" />
+                    Nova Apólice
+                  </>
+                )}
+              </Button>
+            </div>
+          </section>
 
       {showCreateForm && (
         <form
@@ -870,8 +827,55 @@ export function InsuranceManager({
         </div>
       )}
 
-      {/* Lista Mobile em Cards (sem scroll horizontal) */}
-      <div className="space-y-2.5 md:hidden">
+      {/* Card de Filtros + Tabela */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+          <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto py-0.5 sm:flex-wrap">
+            {(
+              [
+                { key: "todos", label: "Todos" },
+                { key: "vigente", label: "Vigente" },
+                { key: "alerta", label: "Alerta" },
+                { key: "vencido", label: "Vencido" },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(tab.key);
+                    setCurrentPage(1);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                    active
+                      ? "bg-[#C2410C] text-white"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {tab.label}
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                      active
+                        ? "bg-white text-[#C2410C]"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {statusCounts[tab.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="text-xs text-slate-500 tabular-nums">
+            Página {safePage} de {totalPages}
+          </span>
+        </div>
+
+        {/* Lista Mobile em Cards (sem scroll horizontal) */}
+        <div className="space-y-2.5 p-3.5 md:hidden">
         {filteredPolicies.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
             Nenhuma apólice encontrada para este filtro.
@@ -1025,26 +1029,24 @@ export function InsuranceManager({
         )}
       </div>
 
-      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+      <div className="hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-2.5">Condomínio</th>
-                <th className="px-4 py-2.5">Seguradora / Apólice</th>
-                <th className="px-4 py-2.5">Recebimento</th>
-                <th className="px-4 py-2.5">Início Vig.</th>
-                <th className="px-4 py-2.5">Fim Vig.</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5 text-right">Valor</th>
-                <th className="px-4 py-2.5">Anexo</th>
-                <th className="px-4 py-2.5 text-right">Ações</th>
+                <th className="px-4 py-3">Condomínio</th>
+                <th className="px-4 py-3">Seguradora</th>
+                <th className="px-4 py-3">Fim Vig.</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Valor</th>
+                <th className="px-4 py-3 text-right">PDF</th>
+                <th className="px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
                 {filteredPolicies.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                       Nenhuma apólice encontrada para este filtro.
                     </td>
                   </tr>
@@ -1055,7 +1057,7 @@ export function InsuranceManager({
                     const brokerLabel = formatBrokerLabel(broker.brokerType, broker.brokerName);
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-2.5 font-medium text-slate-900">
+                        <td className="px-4 py-3 font-semibold text-slate-900">
                           <button
                             type="button"
                             onClick={() =>
@@ -1064,7 +1066,7 @@ export function InsuranceManager({
                                 name: p.condominium_name,
                               })
                             }
-                            className="text-left hover:text-orange-600 hover:underline"
+                            className="text-left hover:text-[#C2410C] hover:underline"
                             title="Ver histórico de apólices deste condomínio"
                           >
                             {p.condominium_name}
@@ -1075,69 +1077,52 @@ export function InsuranceManager({
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-2.5">
-                          <div className="text-slate-900">{p.insurer}</div>
-                          <div className="text-xs text-slate-500">
-                            Nº {p.policy_number} · {p.installments_count}x
+                        <td className="px-4 py-3">
+                          <div className="text-sm text-slate-600">
+                            {p.insurer} · {p.installments_count}x
                           </div>
-                          {brokerLabel && (
-                            <div className="text-[11px] text-slate-500">
-                              {brokerLabel}
-                            </div>
-                          )}
+                          <div className="text-[11px] text-slate-400">
+                            Nº {p.policy_number}
+                            {brokerLabel ? ` · ${brokerLabel}` : ""}
+                          </div>
                         </td>
-                        <td className="px-4 py-2.5 text-slate-700">
-                          {p.received_on
-                            ? formatDateBR(`${p.received_on}T12:00:00Z`)
-                            : "—"}
+                        <td className="px-4 py-3 text-sm text-slate-800 tabular-nums">
+                          <div>{formatDateBR(`${p.end_date}T12:00:00Z`)}</div>
+                          <div className="text-[11px] text-slate-400">
+                            Início {formatDateBR(`${p.start_date}T12:00:00Z`)}
+                          </div>
                         </td>
-                        <td className="px-4 py-2.5 text-slate-700">
-                          {formatDateBR(`${p.start_date}T12:00:00Z`)}
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-900">
-                          {formatDateBR(`${p.end_date}T12:00:00Z`)}
-                        </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-3">
                           <Badge variant={p.computedStatus.variant}>
                             {p.computedStatus.label}
                           </Badge>
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono">
+                        <td className="px-4 py-3 text-right font-semibold text-slate-900 tabular-nums">
                           {formatCurrencyBRL(p.premium)}
                         </td>
-                        <td className="px-4 py-2.5">
-                          <div className="flex items-center gap-2">
-                            <Badge
-                              variant={
-                                p.attachment_status === "ok"
-                                  ? "success"
-                                  : p.attachment_status === "pendente_anexo"
-                                    ? "danger"
-                                    : "muted"
-                              }
-                            >
-                              {p.attachment_status === "ok"
-                                ? "Anexado"
-                                : p.attachment_status === "pendente_anexo"
-                                  ? "Pendente"
-                                  : "Sem anexo"}
-                            </Badge>
-
-                            {p.attachment_share_url && (
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {p.attachment_share_url ? (
                               <a
                                 href={p.attachment_share_url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 underline"
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#C2410C] hover:underline"
                               >
                                 Abrir PDF
                                 <ExternalLink className="h-3 w-3" />
                               </a>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                Sem anexo
+                              </span>
                             )}
 
-                            <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                            <label
+                              title="Enviar PDF da apólice"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                            >
                               <Upload className="h-3 w-3" />
-                              PDF
                               <input
                                 type="file"
                                 accept="application/pdf,image/png,image/jpeg"
@@ -1150,7 +1135,7 @@ export function InsuranceManager({
                             </label>
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
@@ -1195,7 +1180,7 @@ export function InsuranceManager({
         </div>
 
       {filteredPolicies.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/50 px-5 py-3 text-xs text-slate-600">
           <div className="flex items-center gap-3">
             <span>
               Mostrando <strong>{startIndex + 1}</strong>–
@@ -1246,6 +1231,104 @@ export function InsuranceManager({
           </div>
         </div>
       )}
+      </section>
+        </div>
+
+        {/* Coluna Direita (4 cols): Hero Prêmio Total + Atenção Imediata */}
+        <aside className="flex flex-col gap-5 lg:col-span-4">
+          <section
+            className="flex flex-col gap-4 rounded-2xl p-5 text-white shadow-xs"
+            style={{
+              background: "linear-gradient(135deg, #C2410C 0%, #9A3412 100%)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white/90">
+                Prêmio Total Segurado
+              </span>
+              <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-[#C2410C] tabular-nums">
+                {statusCounts.todos} apólices
+              </span>
+            </div>
+
+            <div className="text-3xl font-bold tracking-tight tabular-nums">
+              {formatCurrencyBRL(totalPremium)}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-white/85">Conformidade</span>
+                <span className="font-semibold tabular-nums">
+                  {statusCounts.vigente} de {statusCounts.todos} ({validPct}%)
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/20">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${validPct}%`,
+                    backgroundImage:
+                      "repeating-linear-gradient(-45deg, #F97316, #F97316 6px, #FB923C 6px, #FB923C 12px)",
+                  }}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Atenção Imediata
+              </h2>
+              <p className="text-xs text-slate-500 tabular-nums">
+                {statusCounts.vencido} vencidas · {statusCounts.alerta} em alerta (≤ 30d)
+              </p>
+            </div>
+
+            {criticalPolicies.length === 0 ? (
+              <p className="py-4 text-center text-xs text-slate-500">
+                Nenhuma apólice vencida ou em alerta no momento.
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {criticalPolicies.slice(0, 8).map((p) => {
+                  const isExpired = p.computedStatus.key === "vencido";
+                  return (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        className="flex w-full items-start justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold text-slate-900">
+                            {p.condominium_name}
+                          </div>
+                          <div className="truncate text-xs text-slate-500 tabular-nums">
+                            {p.insurer} · {formatDateBR(`${p.end_date}T12:00:00Z`)}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <div className="text-xs font-semibold text-slate-900 tabular-nums">
+                            {formatCurrencyBRL(p.premium)}
+                          </div>
+                          <div
+                            className={`text-xs font-semibold ${
+                              isExpired ? "text-[#DC2626]" : "text-[#B36205]"
+                            }`}
+                          >
+                            {p.computedStatus.label}
+                          </div>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </aside>
+      </div>
 
       {historyCondo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

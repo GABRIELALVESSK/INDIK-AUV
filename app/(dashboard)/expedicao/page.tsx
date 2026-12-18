@@ -10,6 +10,7 @@ import {
 import { getTodayDateSaoPaulo } from "@/src/services/triage.service";
 import { ShipmentsManager } from "@/src/components/expedicao/shipments-manager";
 import { PageHeader } from "@/src/components/layout/page-header";
+import { LimitNotice } from "@/src/components/ui/limit-notice";
 
 export default async function ShipmentsPage() {
   const session = await getCurrentSessionContext();
@@ -44,16 +45,19 @@ export default async function ShipmentsPage() {
           {res.error} — Execute as migrations 00009, 00010 e 00011 no Supabase.
         </div>
       ) : (
-        <ShipmentsManager
-          initialItems={res.data ?? []}
-          condominiums={condosRes.data ?? []}
-          couriers={couriersRes.data ?? []}
-          routes={routesRes.data ?? []}
-          todayDate={getTodayDateSaoPaulo()}
-          canCreate={canCreate}
-          canDelete={canDelete}
-          canDeliver={canDeliver}
-        />
+        <>
+          <LimitNotice count={res.data?.length ?? 0} />
+          <ShipmentsManager
+            initialItems={res.data ?? []}
+            condominiums={condosRes.data ?? []}
+            couriers={couriersRes.data ?? []}
+            routes={routesRes.data ?? []}
+            todayDate={getTodayDateSaoPaulo()}
+            canCreate={canCreate}
+            canDelete={canDelete}
+            canDeliver={canDeliver}
+          />
+        </>
       )}
     </div>
   );

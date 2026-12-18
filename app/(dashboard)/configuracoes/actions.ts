@@ -4,8 +4,10 @@ import { revalidatePath } from "next/cache";
 import {
   addReportRecipient,
   removeReportRecipient,
+  updateReportRecipientTopics,
   type ReportRecipientRow,
 } from "@/src/services/report.service";
+import { normalizeRecipientTopics, type EmailTopic } from "@/src/lib/email-topics";
 import { upsertNotificationRule } from "@/src/services/settings.service";
 import { createCourier } from "@/src/services/shipments.service";
 import {
@@ -22,11 +24,30 @@ import type { ServiceResult } from "@/src/services/condominium.service";
 export async function addRecipientAction(
   formData: FormData,
 ): Promise<ServiceResult<ReportRecipientRow>> {
+  const rawTopics = formData.getAll("topics").map(String);
+  const topics =
+    rawTopics.length > 0
+      ? normalizeRecipientTopics(rawTopics)
+      : (["daily_triage"] as EmailTopic[]);
+
   const res = await addReportRecipient({
     name: String(formData.get("name") ?? ""),
     email: String(formData.get("email") ?? ""),
+    topics,
   });
 
+  if (res.ok) {
+    revalidatePath("/configuracoes");
+    revalidatePath("/relatorios");
+  }
+  return res;
+}
+
+export async function updateRecipientTopicsAction(
+  id: string,
+  topics: EmailTopic[],
+): Promise<ServiceResult<ReportRecipientRow>> {
+  const res = await updateReportRecipientTopics(id, topics);
   if (res.ok) {
     revalidatePath("/configuracoes");
     revalidatePath("/relatorios");

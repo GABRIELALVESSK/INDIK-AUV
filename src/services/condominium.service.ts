@@ -1,3 +1,4 @@
+import { revalidateTag, unstable_cache } from "next/cache";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/src/lib/supabase/admin";
 import type { Database } from "@/src/lib/database.types";
@@ -31,6 +32,29 @@ export interface ServiceResult<T> {
 
 const MANAGER_ROLES = new Set(["admin", "gestor"]);
 
+function invalidateCondominiumCache(organizationId: string) {
+  revalidateTag(`condominiums:${organizationId}`);
+}
+
+const fetchOrgCondominiumsCached = (organizationId: string) =>
+  unstable_cache(
+    async (orgId: string) => {
+      const admin = createSupabaseAdminClient();
+      const { data, error } = await admin
+        .from("condominiums")
+        .select("*")
+        .eq("organization_id", orgId)
+        .is("deleted_at", null)
+        .order("name", { ascending: true });
+      if (error) {
+        throw new Error(error.message);
+      }
+      return data ?? [];
+    },
+    ["condominiums-list", organizationId],
+    { revalidate: 60, tags: [`condominiums:${organizationId}`] },
+  )(organizationId);
+
 export async function listCondominiums(
   search?: string,
 ): Promise<ServiceResult<CondominiumRow[]>> {
@@ -39,21 +63,29 @@ export async function listCondominiums(
     return { ok: false, error: "Sessão expirada. Faça login novamente." };
   }
 
+  const trimmed = search?.trim();
+  if (!trimmed) {
+    try {
+      const data = await fetchOrgCondominiumsCached(session.organization.id);
+      return { ok: true, data };
+    } catch (err) {
+      logger.error("Erro ao listar condomínios", {
+        organizationId: session.organization.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return { ok: false, error: "Não foi possível carregar os condomínios." };
+    }
+  }
+
   const supabase = await createSupabaseServerClient();
-  let query = supabase
+  const { data, error } = await supabase
     .from("condominiums")
     .select("*")
     .is("deleted_at", null)
-    .order("name", { ascending: true });
-
-  const trimmed = search?.trim();
-  if (trimmed) {
-    query = query.or(
+    .or(
       `name.ilike.%${trimmed}%,cnpj.ilike.%${trimmed.replace(/\D/g, "") || trimmed}%,manager_name.ilike.%${trimmed}%`,
-    );
-  }
-
-  const { data, error } = await query;
+    )
+    .order("name", { ascending: true });
 
   if (error) {
     logger.error("Erro ao listar condomínios", {
@@ -123,6 +155,7 @@ export async function createCondominium(
     condominiumName: data.name,
   });
 
+  invalidateCondominiumCache(session.organization.id);
   return { ok: true, data };
 }
 
@@ -177,6 +210,7 @@ export async function updateCondominium(
     return { ok: false, error: "Não foi possível atualizar o condomínio." };
   }
 
+  invalidateCondominiumCache(session.organization.id);
   return { ok: true, data };
 }
 
@@ -212,6 +246,7 @@ export async function softDeleteCondominium(
     return { ok: false, error: "Não foi possível remover o condomínio." };
   }
 
+  invalidateCondominiumCache(session.organization.id);
   return { ok: true, data: null };
 }
 
@@ -250,6 +285,7 @@ export async function setCondominiumActive(
     return { ok: false, error: "Não foi possível alterar o status do condomínio." };
   }
 
+  invalidateCondominiumCache(session.organization.id);
   return { ok: true, data };
 }
 
@@ -580,5 +616,6 @@ export async function updateCondominiumSindico(
     return { ok: false, error: "Não foi possível atualizar o síndico." };
   }
 
+  invalidateCondominiumCache(session.organization.id);
   return { ok: true, data };
 }

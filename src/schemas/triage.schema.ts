@@ -75,6 +75,19 @@ export const documentInputSchema = z
       .nullable()
       .optional()
       .transform((v) => (v && v.length > 0 ? v : null)),
+    barcode: z
+      .string()
+      .trim()
+      .nullable()
+      .optional()
+      .transform((v) => {
+        if (!v) return null;
+        const digits = v.replace(/\D/g, "");
+        return digits.length > 0 ? digits : null;
+      })
+      .refine((v) => v === null || v.length === 44 || v.length === 47 || v.length === 48, {
+        message: "Código de barras/linha digitável deve ter 44, 47 ou 48 dígitos.",
+      }),
   })
   .refine((data) => data.due_date >= data.received_on, {
     path: ["due_date"],

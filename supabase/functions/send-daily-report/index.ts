@@ -207,15 +207,22 @@ Deno.serve(async (req) => {
           .is("deleted_at", null),
         supabase
           .from("report_recipients")
-          .select("email")
+          .select("*")
           .eq("organization_id", org.id)
           .eq("active", true)
           .is("deleted_at", null),
       ]);
 
       const recipientSet = new Set<string>();
-      for (const g of gestores ?? []) recipientSet.add(g.email.toLowerCase());
-      for (const e of extras ?? []) recipientSet.add(e.email.toLowerCase());
+      const dailyExtras = (extras ?? []).filter((e) => {
+        const topics = (e as { topics?: string[] | null }).topics;
+        return !topics || topics.includes("daily_triage");
+      });
+      if (dailyExtras.length > 0) {
+        for (const e of dailyExtras) recipientSet.add(e.email.toLowerCase());
+      } else {
+        for (const g of gestores ?? []) recipientSet.add(g.email.toLowerCase());
+      }
       const recipients = Array.from(recipientSet);
 
       const totalItems = docs.length;

@@ -10,6 +10,8 @@ import {
   upsertQuotaControl,
 } from "@/src/services/operations.service";
 import { updateCondominiumSindico } from "@/src/services/condominium.service";
+import { saveAssemblySindicoFlow } from "@/src/services/certificate.service";
+import type { AssemblySindicoFlowInput } from "@/src/schemas/certificate.schema";
 import type {
   AssemblyStatus,
   AssemblyType,
@@ -93,17 +95,26 @@ export async function updateAssemblyAction(
   formData: FormData,
 ) {
   const condominiumId = String(formData.get("condominium_id") ?? "");
+  const status = String(formData.get("status") ?? "agendada") as AssemblyStatus;
+  const rawMonths = String(formData.get("mandate_months") ?? "").trim();
+  const rawStart = String(formData.get("mandate_start") ?? "").trim();
+  const rawEnd = String(formData.get("mandate_end") ?? "").trim();
+
   const res = await updateAssembly(assemblyId, {
     condominium_id: condominiumId,
     type: String(formData.get("type") ?? "AGO") as AssemblyType,
     assembly_date: String(formData.get("assembly_date") ?? ""),
     notice_deadline: String(formData.get("notice_deadline") ?? ""),
-    status: String(formData.get("status") ?? "agendada") as AssemblyStatus,
+    status,
     meeting_mode: (String(formData.get("meeting_mode") ?? "presencial") === "online"
       ? "online"
       : "presencial") as "presencial" | "online",
     notes: String(formData.get("notes") ?? "") || null,
     minutes_text: String(formData.get("minutes_text") ?? "").trim() || null,
+    mandate_months:
+      status === "realizada" && rawMonths ? Number(rawMonths) : null,
+    mandate_start: status === "realizada" && rawStart ? rawStart : null,
+    mandate_end: status === "realizada" && rawEnd ? rawEnd : null,
   });
 
   if (!res.ok) return res;
@@ -143,5 +154,17 @@ export async function updateAssemblyAction(
 export async function deleteAssemblyAction(assemblyId: string) {
   const res = await deleteAssembly(assemblyId);
   if (res.ok) revalidatePath("/assembleias");
+  return res;
+}
+
+export async function saveAssemblySindicoFlowAction(
+  input: AssemblySindicoFlowInput,
+) {
+  const res = await saveAssemblySindicoFlow(input);
+  if (res.ok) {
+    revalidatePath("/assembleias");
+    revalidatePath("/condominios");
+    revalidatePath("/certificados");
+  }
   return res;
 }

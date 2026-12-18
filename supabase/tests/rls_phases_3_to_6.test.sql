@@ -2,7 +2,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(6);
+SELECT plan(9);
 
 INSERT INTO public.organizations (id, name, slug, cnpj)
 VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Org A', 'org-a', '11111111000111');
@@ -63,6 +63,31 @@ SELECT throws_ok(
   '23514',
   NULL,
   'Prazo do edital não pode ser posterior à assembleia'
+);
+
+-- 4b. Mandato exige mandate_months > 0, mandate_end >= mandate_start e status = realizada
+SELECT throws_ok(
+  $$INSERT INTO public.assemblies (organization_id, condominium_id, type, assembly_date, notice_deadline, status, mandate_months)
+    VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'c1111111-1111-4111-8111-111111111111', 'AGO', '2026-12-10', '2026-12-01', 'realizada', 0)$$,
+  '23514',
+  NULL,
+  'Mandato exige mandate_months > 0'
+);
+
+SELECT throws_ok(
+  $$INSERT INTO public.assemblies (organization_id, condominium_id, type, assembly_date, notice_deadline, status, mandate_months, mandate_start, mandate_end)
+    VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'c1111111-1111-4111-8111-111111111111', 'AGO', '2026-12-10', '2026-12-01', 'realizada', 12, '2026-12-10', '2026-12-01')$$,
+  '23514',
+  NULL,
+  'Mandato exige mandate_end >= mandate_start'
+);
+
+SELECT throws_ok(
+  $$INSERT INTO public.assemblies (organization_id, condominium_id, type, assembly_date, notice_deadline, status, mandate_months)
+    VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'c1111111-1111-4111-8111-111111111111', 'AGO', '2026-12-10', '2026-12-01', 'agendada', 12)$$,
+  '23514',
+  NULL,
+  'Mandato só pode ser preenchido quando assembleia estiver realizada'
 );
 
 -- 5 e 6. Entregador vê apenas as próprias entregas

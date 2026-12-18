@@ -1,10 +1,8 @@
-import { ShieldCheck } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { listCondominiums } from "@/src/services/condominium.service";
 import { listInsurancePolicies } from "@/src/services/insurance.service";
 import { InsuranceManager } from "@/src/components/seguros/insurance-manager";
-import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function InsurancePage() {
   const session = await getCurrentSessionContext();
@@ -20,16 +18,9 @@ export default async function InsurancePage() {
   ]);
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-4">
-      <PageHeader
-        title="Seguros e Apólices"
-        description="Controle de vigência, parcelas, PDF no Nextcloud e alertas automáticos."
-        icon={ShieldCheck}
-        badge={policiesRes.ok ? `${policiesRes.data?.length ?? 0} apólices` : undefined}
-      />
-
+    <div className="mx-auto w-full max-w-[1440px] space-y-5">
       {!policiesRes.ok ? (
-        <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           {policiesRes.error} — Execute a migration 00007 no Supabase.
         </div>
       ) : (

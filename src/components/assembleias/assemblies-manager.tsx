@@ -6,6 +6,8 @@ import {
   Calendar,
   CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   ExternalLink,
@@ -13,13 +15,13 @@ import {
   History,
   Pencil,
   Plus,
+  Search,
   Trash2,
   Upload,
   UserCheck,
   Video,
   X,
 } from "lucide-react";
-import { BentoKpiGrid } from "@/src/components/ui/bento-kpi";
 import type { CondominiumRow } from "@/src/services/condominium.service";
 import type { AssemblyRow } from "@/src/services/operations.service";
 import {
@@ -28,6 +30,9 @@ import {
   updateAssemblyAction,
 } from "@/app/(dashboard)/operations-actions";
 import { formatDateBR } from "@/src/lib/format";
+import { diffDaysIso } from "@/src/lib/alerts-resolver";
+import { calculateMandateEnd } from "@/src/schemas/operations.schema";
+import { AssemblySindicoModal } from "@/src/components/assembleias/assembly-sindico-modal";
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -136,6 +141,27 @@ function getEffectiveStatus(
   return "agendada";
 }
 
+function formatMandateRemaining(
+  mandateEnd: string,
+  todayIso: string,
+): { label: string; variant: "danger" | "warning" | "success" } {
+  const days = diffDaysIso(mandateEnd, todayIso);
+  if (days < 0) {
+    return { label: `Vencido há ${Math.abs(days)}d`, variant: "danger" };
+  }
+  if (days === 0) {
+    return { label: "Vence hoje", variant: "warning" };
+  }
+  if (days <= 60) {
+    return { label: `Faltam ${days}d`, variant: "warning" };
+  }
+  const months = Math.floor(days / 30);
+  return {
+    label: months >= 2 ? `Faltam ${months}m` : `Faltam ${days}d`,
+    variant: "success",
+  };
+}
+
 const STATUS_LABELS: Record<string, string> = {
   agendada: "Agendada",
   convocada: "Convocada",
@@ -156,6 +182,9 @@ export function AssembliesManager({
   const [items, setItems] = useState(initialItems);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<5 | 10 | 15>(10);
   const [historyCondo, setHistoryCondo] = useState<{
     id: string;
     name: string;
@@ -163,6 +192,8 @@ export function AssembliesManager({
   const [editingAssembly, setEditingAssembly] = useState<AssemblyRow | null>(
     null,
   );
+  const [sindicoModalAssembly, setSindicoModalAssembly] =
+    useState<AssemblyRow | null>(null);
   const [feedback, setFeedback] = useState<{
     type: "ok" | "error";
     text: string;
@@ -181,6 +212,9 @@ export function AssembliesManager({
   const [editStatus, setEditStatus] = useState<"agendada" | "realizada" | "cancelada">("agendada");
   const [editCondoId, setEditCondoId] = useState("");
   const [editAssemblyDate, setEditAssemblyDate] = useState("");
+  const [editMandateMonths, setEditMandateMonths] = useState("");
+  const [editMandateStart, setEditMandateStart] = useState("");
+  const [editMandateEnd, setEditMandateEnd] = useState("");
   const [sindicoElectionEnabled, setSindicoElectionEnabled] = useState(false);
   const [sindicoName, setSindicoName] = useState("");
   const [sindicoIsProfessional, setSindicoIsProfessional] = useState(false);
@@ -221,6 +255,16 @@ export function AssembliesManager({
     setEditStatus(normalizedStatus);
     setEditCondoId(row.condominium_id);
     setEditAssemblyDate(row.assembly_date);
+    setEditMandateMonths(
+      row.mandate_months !== null && row.mandate_months !== undefined
+        ? String(row.mandate_months)
+        : "",
+    );
+    setEditMandateStart(
+      row.mandate_start ??
+        (normalizedStatus === "realizada" ? row.assembly_date : ""),
+    );
+    setEditMandateEnd(row.mandate_end ?? "");
     setSindicoElectionEnabled(openElection);
     loadSindicoFromCondo(row.condominium_id, row.assembly_date, false);
   }
@@ -326,7 +370,8 @@ export function AssembliesManager({
         .sort((a, b) => b.row.assembly_date.localeCompare(a.row.assembly_date))[0];
 
       const nextAgoLimit = lastRealizedAgo
-        ? addOneYearIso(lastRealizedAgo.row.assembly_date)
+        ? lastRealizedAgo.row.mandate_end ??
+          addOneYearIso(lastRealizedAgo.row.assembly_date)
         : null;
 
       return {
@@ -352,12 +397,36 @@ export function AssembliesManager({
     restantes: remainingCondos.length,
   };
 
-  const visible =
+  const statusVisible =
     statusFilter === "todos"
       ? itemsWithComputed
       : statusFilter === "restantes"
         ? []
         : itemsWithComputed.filter((i) => i.effectiveStatus === statusFilter);
+
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const visible = normalizedSearch
+    ? statusVisible.filter((i) =>
+        i.row.condominium_name.toLowerCase().includes(normalizedSearch),
+      )
+    : statusVisible;
+
+  const filteredRemaining = normalizedSearch
+    ? remainingCondos.filter(({ condo }) =>
+        condo.name.toLowerCase().includes(normalizedSearch),
+      )
+    : remainingCondos;
+
+  const activeListLength =
+    statusFilter === "restantes" ? filteredRemaining.length : visible.length;
+  const totalPages = Math.max(1, Math.ceil(activeListLength / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const paginated = visible.slice(startIndex, startIndex + pageSize);
+  const paginatedRemaining = filteredRemaining.slice(
+    startIndex,
+    startIndex + pageSize,
+  );
 
   const countByCondo = items.reduce<Record<string, number>>((acc, item) => {
     acc[item.condominium_id] = (acc[item.condominium_id] ?? 0) + 1;
@@ -405,6 +474,16 @@ export function AssembliesManager({
     fd.set("assembly_date", String(rawFd.get("assembly_date") ?? ""));
     fd.set("notes", formatAssemblyNotes(rep, time, obs));
     fd.set("minutes_text", String(rawFd.get("minutes_text") ?? ""));
+
+    if (editStatus === "realizada") {
+      fd.set("mandate_months", editMandateMonths.trim());
+      fd.set("mandate_start", editMandateStart.trim());
+      fd.set("mandate_end", editMandateEnd.trim());
+    } else {
+      fd.set("mandate_months", "");
+      fd.set("mandate_start", "");
+      fd.set("mandate_end", "");
+    }
 
     if (sindicoElectionEnabled) {
       fd.set("sindico_changed", "true");
@@ -504,6 +583,16 @@ export function AssembliesManager({
     fd.set("assembly_date", String(rawFd.get("assembly_date") ?? ""));
     fd.set("notes", formatAssemblyNotes(rep, time, obs));
     fd.set("minutes_text", String(rawFd.get("minutes_text") ?? ""));
+
+    if (editStatus === "realizada") {
+      fd.set("mandate_months", editMandateMonths.trim());
+      fd.set("mandate_start", editMandateStart.trim());
+      fd.set("mandate_end", editMandateEnd.trim());
+    } else {
+      fd.set("mandate_months", "");
+      fd.set("mandate_start", "");
+      fd.set("mandate_end", "");
+    }
 
     if (sindicoElectionEnabled) {
       fd.set("sindico_changed", "true");
@@ -677,106 +766,161 @@ export function AssembliesManager({
     counts.todos > 0 ? Math.round((counts.realizada / counts.todos) * 100) : 0;
 
   return (
-    <div className="space-y-4">
-      <BentoKpiGrid
-        items={[
-          {
-            label: "Total de Assembleias",
-            value: counts.todos,
-            hint: "AGO e AGE registradas",
-            icon: CalendarDays,
-            tone: "slate",
-          },
-          {
-            label: "Agendadas",
-            value: counts.agendada,
-            hint: "Em preparação / convocação",
-            icon: Clock,
-            tone: "orange",
-          },
-          {
-            label: "Realizadas",
-            value: counts.realizada,
-            hint: `${realizedPct}% concluídas`,
-            icon: CheckCircle2,
-            tone: "emerald",
-            progressPct: realizedPct,
-          },
-          {
-            label: "Condomínios Restantes",
-            value: counts.restantes,
-            hint: "Sem assembleia cadastrada",
-            icon: Calendar,
-            tone: "amber",
-          },
-        ]}
-      />
+    <div className="space-y-5">
+      {/* KPI Strip (4 Colunas) */}
+      <section
+        className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 lg:grid-cols-4"
+        aria-label="Resumo de assembleias"
+      >
+        {/* Hero Card: Realizadas */}
+        <article
+          className="flex h-full flex-col justify-between gap-3 rounded-2xl p-5 text-white shadow-xs"
+          style={{
+            background: "linear-gradient(135deg, #C2410C 0%, #9A3412 100%)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-white/90">
+              Realizadas
+            </span>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#C2410C]">
+              <CheckCircle2 className="h-4 w-4" />
+            </div>
+          </div>
 
-      {/* Barra superior: Abas de Status + Botão de Cadastro Recolhível */}
-      <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 py-1 sm:flex-wrap">
-          {(
-            [
-              { key: "todos", label: "Todos" },
-              { key: "agendada", label: "Agendadas" },
-              { key: "realizada", label: "Realizadas" },
-              { key: "cancelada", label: "Canceladas" },
-              { key: "restantes", label: "Restantes" },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setStatusFilter(tab.key)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:py-1.5 ${
-                  active
-                    ? "bg-gradient-to-r from-[#ea4c00] to-[#f97316] text-white shadow-xs shadow-orange-500/15"
-                    : "border border-slate-200/90 bg-white text-slate-600 hover:border-[#ea4c00]/35 hover:bg-[#fff4ed] hover:text-[#ea4c00]"
-                }`}
-              >
-                {tab.label}
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-700"
-                  }`}
-                >
-                  {counts[tab.key]}
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-3xl font-bold tracking-tight text-white tabular-nums">
+              {counts.realizada}
+            </span>
+            <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-[#C2410C] tabular-nums">
+              {realizedPct}% concluídas
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/20">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${realizedPct}%`,
+                  backgroundImage:
+                    "repeating-linear-gradient(-45deg, #F97316, #F97316 6px, #FB923C 6px, #FB923C 12px)",
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-xs text-white/85 tabular-nums">
+              <span>de {counts.todos} registradas</span>
+              <span>{counts.agendada} agendadas</span>
+            </div>
+          </div>
+        </article>
+
+        {/* KPI 2: Total de Assembleias */}
+        <article className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">
+              Total de Assembleias
+            </span>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700">
+              <CalendarDays className="h-4 w-4" />
+            </div>
+          </div>
+          <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+            {counts.todos}
+          </span>
+          <span className="text-xs text-slate-500">AGO e AGE registradas</span>
+        </article>
+
+        {/* KPI 3: Agendadas */}
+        <article className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">
+              Agendadas
+            </span>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FFF7ED] text-[#C2410C]">
+              <Clock className="h-4 w-4" />
+            </div>
+          </div>
+          <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+            {counts.agendada}
+          </span>
+          <span className="text-xs font-semibold text-[#C2410C]">
+            Em preparação / convocação
+          </span>
+        </article>
+
+        {/* KPI 4: Condomínios Restantes */}
+        <article className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500">
+              Condomínios Restantes
+            </span>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FFFBEB] text-[#B36205]">
+              <Calendar className="h-4 w-4" />
+            </div>
+          </div>
+          <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+            {counts.restantes}
+          </span>
+          <span className="text-xs font-semibold text-[#B36205]">
+            Sem assembleia cadastrada
+          </span>
+        </article>
+      </section>
+
+      {/* Card Unificado: Cabeçalho + Formulário Recolhível + Filtros + Tabela */}
+      <section className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 p-5">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]">
+              <CalendarDays className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                  Controle de Assembleias
+                </h1>
+                <span className="rounded-full border border-[#FED7AA] bg-[#FFF7ED] px-2.5 py-0.5 text-xs font-semibold text-[#C2410C] tabular-nums">
+                  {counts.todos} assembleias
                 </span>
-              </button>
-            );
-          })}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Calendário de AGO e AGE com representante, prazo de edital, atas e eleição de síndico.
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            variant={showCreateForm ? "outline" : "default"}
+            className={
+              showCreateForm
+                ? undefined
+                : "bg-[#C2410C] text-white hover:bg-[#EA580C]"
+            }
+            onClick={() => setShowCreateForm((prev) => !prev)}
+          >
+            {showCreateForm ? (
+              <>
+                <ChevronUp className="h-4 w-4" />
+                Ocultar Cadastro
+              </>
+            ) : (
+              <>
+                <Plus className="h-4 w-4" />
+                Nova Assembleia
+              </>
+            )}
+          </Button>
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          variant={showCreateForm ? "outline" : "default"}
-          onClick={() => setShowCreateForm((prev) => !prev)}
-        >
-          {showCreateForm ? (
-            <>
-              <ChevronUp className="h-4 w-4" />
-              Ocultar Cadastro
-            </>
-          ) : (
-            <>
-              <Plus className="h-4 w-4" />
-              Nova Assembleia
-            </>
-          )}
-        </Button>
-      </div>
-
-      {/* Formulário recolhível compacto */}
-      {showCreateForm && (
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
-        >
+        {/* Formulário recolhível compacto */}
+        {showCreateForm && (
+          <form
+            onSubmit={handleSubmit}
+            className="border-b border-slate-200 bg-slate-50/70 p-5"
+          >
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
             <div className="lg:col-span-4">
               <Label
@@ -1034,16 +1178,79 @@ export function AssembliesManager({
         </div>
       )}
 
+      {/* Barra de Filtros e Busca */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+        <div
+          className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto py-0.5 sm:flex-wrap"
+          role="tablist"
+          aria-label="Filtrar assembleias por status"
+        >
+          {(
+            [
+              { key: "todos", label: "Todos" },
+              { key: "agendada", label: "Agendadas" },
+              { key: "realizada", label: "Realizadas" },
+              { key: "cancelada", label: "Canceladas" },
+              { key: "restantes", label: "Restantes" },
+            ] as const
+          ).map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setStatusFilter(tab.key);
+                  setCurrentPage(1);
+                }}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-[#C2410C] text-white"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {tab.label}
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                    active
+                      ? "bg-white text-[#C2410C]"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  {counts[tab.key]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Input
+            type="search"
+            placeholder="Filtrar condomínio..."
+            value={searchTerm}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="h-8 bg-white pl-9 text-xs"
+          />
+        </div>
+      </div>
+
       {/* Aba Restantes: Condomínios sem AGO agendada + prazo de 1 ano */}
       {statusFilter === "restantes" ? (
         <>
-          <div className="space-y-2.5 md:hidden">
-            {remainingCondos.length === 0 ? (
+          <div className="space-y-2.5 p-3.5 md:hidden">
+            {filteredRemaining.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-400">
                 Todos os condomínios ativos já possuem AGO agendada.
               </div>
             ) : (
-              remainingCondos.map(({ condo, lastRealizedDate, nextAgoLimit }) => {
+              paginatedRemaining.map(({ condo, lastRealizedDate, nextAgoLimit }) => {
                 const isOverdue = Boolean(
                   nextAgoLimit && todayIso > nextAgoLimit,
                 );
@@ -1099,29 +1306,29 @@ export function AssembliesManager({
             )}
           </div>
 
-          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+          <div className="hidden md:block">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Condomínio</th>
-                  <th className="px-4 py-2.5">Última AGO Realizada</th>
-                  <th className="px-4 py-2.5">Próxima AGO (até 1 ano)</th>
-                  <th className="px-4 py-2.5 text-right">Ações</th>
+                  <th className="px-5 py-3">Condomínio</th>
+                  <th className="px-4 py-3">Última AGO Realizada</th>
+                  <th className="px-4 py-3">Próxima AGO (até 1 ano)</th>
+                  <th className="px-5 py-3 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {remainingCondos.length === 0 ? (
+                {filteredRemaining.length === 0 ? (
                   <tr>
                     <td
                       colSpan={4}
-                      className="px-4 py-8 text-center text-sm text-slate-400"
+                      className="px-5 py-8 text-center text-sm text-slate-400"
                     >
                       Todos os condomínios ativos já possuem AGO agendada.
                     </td>
                   </tr>
                 ) : (
-                  remainingCondos.map(
+                  paginatedRemaining.map(
                     ({ condo, lastRealizedDate, nextAgoLimit }) => {
                       const isOverdue = Boolean(
                         nextAgoLimit && todayIso > nextAgoLimit,
@@ -1190,13 +1397,13 @@ export function AssembliesManager({
       ) : (
         <>
           {/* Lista Mobile em Cards de Assembleias */}
-          <div className="space-y-2.5 md:hidden">
+          <div className="space-y-2.5 p-3.5 md:hidden">
             {visible.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-400">
                 Nenhuma assembleia encontrada para este filtro.
               </div>
             ) : (
-              visible.map(({ row, parsed, effectiveStatus }) => (
+              paginated.map(({ row, parsed, effectiveStatus }) => (
                 <div
                   key={row.id}
                   className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2"
@@ -1256,6 +1463,25 @@ export function AssembliesManager({
                       <div className="text-[11px] text-slate-400">
                         Edital: {formatDateBR(`${row.notice_deadline}T12:00:00Z`)}
                       </div>
+                      {row.mandate_start && row.mandate_end && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="text-slate-600">
+                            Mandato: {formatDateBR(`${row.mandate_start}T12:00:00Z`)} –{" "}
+                            {formatDateBR(`${row.mandate_end}T12:00:00Z`)}
+                          </span>
+                          <Badge
+                            variant={
+                              formatMandateRemaining(row.mandate_end, todayIso)
+                                .variant
+                            }
+                          >
+                            {
+                              formatMandateRemaining(row.mandate_end, todayIso)
+                                .label
+                            }
+                          </Badge>
+                        </div>
+                      )}
                     </div>
                     <div className="inline-flex items-center gap-1">
                       {effectiveStatus === "agendada" && (
@@ -1308,32 +1534,33 @@ export function AssembliesManager({
           </div>
 
           {/* Tabela principal de Assembleias (Desktop) */}
-          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+          <div className="hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-2.5">Condomínio</th>
-                <th className="px-4 py-2.5">Tipo</th>
-                <th className="px-4 py-2.5">Representante</th>
-                <th className="px-4 py-2.5">Prazo Edital</th>
-                <th className="px-4 py-2.5">Data / 1ª Chamada</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5 text-right">Ações</th>
+                <th className="px-5 py-3">Condomínio</th>
+                <th className="px-3 py-3">Tipo</th>
+                <th className="px-3 py-3">Representante</th>
+                <th className="px-3 py-3">Prazo Edital</th>
+                <th className="px-3 py-3">Data / 1ª Chamada</th>
+                <th className="px-3 py-3">Mandato</th>
+                <th className="px-3 py-3">Status</th>
+                <th className="px-5 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visible.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
-                    className="px-4 py-8 text-center text-sm text-slate-400"
+                    colSpan={8}
+                    className="px-5 py-8 text-center text-sm text-slate-400"
                   >
                     Nenhuma assembleia encontrada para este filtro.
                   </td>
                 </tr>
               ) : (
-                visible.map(({ row, parsed, effectiveStatus }) => {
+                paginated.map(({ row, parsed, effectiveStatus }) => {
                   const totalForCondo = countByCondo[row.condominium_id] ?? 1;
                   return (
                     <tr key={row.id} className="hover:bg-slate-50/70">
@@ -1387,6 +1614,40 @@ export function AssembliesManager({
                           <span className="ml-1.5 font-mono text-xs font-normal text-slate-500">
                             {parsed.time}
                           </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        {row.mandate_start && row.mandate_end ? (
+                          <div className="flex flex-col gap-1">
+                            <span className="text-xs font-medium text-slate-800">
+                              {formatDateBR(`${row.mandate_start}T12:00:00Z`)} –{" "}
+                              {formatDateBR(`${row.mandate_end}T12:00:00Z`)}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {row.mandate_months && (
+                                <span className="text-[11px] text-slate-500">
+                                  {row.mandate_months}m
+                                </span>
+                              )}
+                              <Badge
+                                variant={
+                                  formatMandateRemaining(
+                                    row.mandate_end,
+                                    todayIso,
+                                  ).variant
+                                }
+                              >
+                                {
+                                  formatMandateRemaining(
+                                    row.mandate_end,
+                                    todayIso,
+                                  ).label
+                                }
+                              </Badge>
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
                         )}
                       </td>
                       <td className="px-4 py-2.5">
@@ -1503,12 +1764,12 @@ export function AssembliesManager({
                           >
                             <History className="h-4 w-4" />
                           </button>
-                          {effectiveStatus === "realizada" && (
+                          {effectiveStatus === "realizada" && row.type === "AGO" && (
                             <button
                               type="button"
-                              onClick={() => openEditModal(row, true)}
+                              onClick={() => setSindicoModalAssembly(row)}
                               disabled={isPending}
-                              title="Registrar eleição / alteração de síndico"
+                              title="Registrar reeleição ou novo síndico"
                               className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-orange-700 bg-orange-50 transition-colors hover:bg-orange-100"
                             >
                               <UserCheck className="h-3.5 w-3.5" />
@@ -1545,6 +1806,61 @@ export function AssembliesManager({
       </div>
         </>
       )}
+
+      {activeListLength > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3 text-xs text-slate-600">
+          <div className="flex items-center gap-3">
+            <span className="tabular-nums">
+              Mostrando{" "}
+              <strong>
+                {Math.min(pageSize, activeListLength - startIndex)}
+              </strong>{" "}
+              de <strong>{activeListLength}</strong>{" "}
+              {statusFilter === "restantes" ? "condomínios" : "assembleias"} •
+              Página {safePage} de {totalPages}
+            </span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value) as 5 | 10 | 15);
+                setCurrentPage(1);
+              }}
+              aria-label="Itens por página"
+              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-700"
+            >
+              <option value={5}>5 por página</option>
+              <option value={10}>10 por página</option>
+              <option value={15}>15 por página</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Anterior
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Próxima
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+      </section>
 
       {/* Modal: Histórico de Assembleias por Condomínio */}
       {historyCondo && (
@@ -1763,8 +2079,15 @@ export function AssembliesManager({
                         | "realizada"
                         | "cancelada";
                       setEditStatus(next);
-                      if (next !== "realizada") {
+                      if (next === "realizada") {
+                        setEditMandateStart(
+                          (prev) => prev || editAssemblyDate || todayIso,
+                        );
+                      } else {
                         setSindicoElectionEnabled(false);
+                        setEditMandateMonths("");
+                        setEditMandateStart("");
+                        setEditMandateEnd("");
                       }
                     }}
                     className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900"
@@ -1963,6 +2286,115 @@ export function AssembliesManager({
                   )}
                 </div>
               </div>
+
+              {/* Período do mandato (visível apenas quando a assembleia estiver realizada) */}
+              {editStatus === "realizada" && (
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Clock className="h-4 w-4 text-orange-600" />
+                      <div>
+                        <p className="text-xs font-semibold text-slate-900">
+                          Período do mandato
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Define o prazo da próxima AGO e prepara os dados para o certificado digital.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {[12, 24, 36].map((months) => {
+                        const active = Number(editMandateMonths) === months;
+                        return (
+                          <button
+                            key={months}
+                            type="button"
+                            onClick={() => {
+                              const start =
+                                editMandateStart || editAssemblyDate || todayIso;
+                              setEditMandateMonths(String(months));
+                              setEditMandateStart(start);
+                              setEditMandateEnd(calculateMandateEnd(start, months));
+                            }}
+                            className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                              active
+                                ? "border-orange-500 bg-orange-500 text-white"
+                                : "border-orange-300 bg-white text-orange-700 hover:bg-orange-50"
+                            }`}
+                          >
+                            {months} meses
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="edit-mandate-months" className="text-xs">
+                        Duração (meses)
+                      </Label>
+                      <Input
+                        id="edit-mandate-months"
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={editMandateMonths}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditMandateMonths(val);
+                          const num = Number(val);
+                          const start =
+                            editMandateStart || editAssemblyDate || todayIso;
+                          if (Number.isInteger(num) && num > 0 && start) {
+                            if (!editMandateStart) setEditMandateStart(start);
+                            setEditMandateEnd(calculateMandateEnd(start, num));
+                          }
+                        }}
+                        placeholder="Ex.: 12, 24, 36"
+                        className="h-9 bg-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="edit-mandate-start" className="text-xs">
+                        Início do mandato
+                      </Label>
+                      <Input
+                        id="edit-mandate-start"
+                        type="date"
+                        value={editMandateStart}
+                        onChange={(e) => {
+                          const nextStart = e.target.value;
+                          setEditMandateStart(nextStart);
+                          const num = Number(editMandateMonths);
+                          if (
+                            Number.isInteger(num) &&
+                            num > 0 &&
+                            /^\d{4}-\d{2}-\d{2}$/.test(nextStart)
+                          ) {
+                            setEditMandateEnd(
+                              calculateMandateEnd(nextStart, num),
+                            );
+                          }
+                        }}
+                        className="h-9 bg-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="edit-mandate-end" className="text-xs">
+                        Fim do mandato
+                      </Label>
+                      <Input
+                        id="edit-mandate-end"
+                        type="date"
+                        value={editMandateEnd}
+                        onChange={(e) => setEditMandateEnd(e.target.value)}
+                        className="h-9 bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Eleição / Alteração de Síndico (disponível em assembleias realizadas) */}
               {editStatus === "realizada" && (
@@ -2195,6 +2627,42 @@ export function AssembliesManager({
             </form>
           </div>
         </div>
+      )}
+
+      {sindicoModalAssembly && (
+        <AssemblySindicoModal
+          assembly={sindicoModalAssembly}
+          condominium={condoList.find(
+            (c) => c.id === sindicoModalAssembly.condominium_id,
+          )}
+          onClose={() => setSindicoModalAssembly(null)}
+          onSaved={(result) => {
+            setItems((prev) =>
+              prev.map((item) =>
+                item.id === result.assemblyId
+                  ? {
+                      ...item,
+                      mandate_months: result.mandateMonths,
+                      mandate_start: result.mandateStart,
+                      mandate_end: result.mandateEnd,
+                      minutes_path:
+                        result.minutesPath !== undefined
+                          ? result.minutesPath
+                          : item.minutes_path,
+                      minutes_share_url:
+                        result.minutesShareUrl !== undefined
+                          ? result.minutesShareUrl
+                          : item.minutes_share_url,
+                    }
+                  : item,
+              ),
+            );
+            setFeedback({
+              type: "ok",
+              text: "Mandato e dados do síndico salvos com sucesso.",
+            });
+          }}
+        />
       )}
     </div>
   );

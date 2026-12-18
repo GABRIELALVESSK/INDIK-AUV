@@ -36,3 +36,6 @@ supabase/.branches/
 Thumbs.db
 *.tsbuildinfo
 next-env.d.ts
+
+# Import scripts output
+scripts/out/

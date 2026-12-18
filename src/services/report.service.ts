@@ -5,8 +5,13 @@ import { formatCurrencyBRL, formatDateBR } from "@/src/lib/format";
 import { DOCUMENT_TYPE_LABELS } from "@/src/schemas/triage.schema";
 import {
   reportRecipientInputSchema,
+  updateRecipientTopicsSchema,
   type ReportRecipientInput,
 } from "@/src/schemas/report.schema";
+import {
+  normalizeRecipientTopics,
+  type EmailTopic,
+} from "@/src/lib/email-topics";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import type { ServiceResult } from "@/src/services/condominium.service";
 import {
@@ -219,7 +224,7 @@ export async function getDailyTriageReportSummary(
         .is("deleted_at", null),
       supabase
         .from("report_recipients")
-        .select("email")
+        .select("*")
         .eq("active", true)
         .is("deleted_at", null),
       supabase
@@ -230,9 +235,16 @@ export async function getDailyTriageReportSummary(
     ]);
 
   const recipientSet = new Set<string>();
-  for (const row of gestores ?? []) recipientSet.add(row.email.toLowerCase());
-  for (const row of extraRecipients ?? [])
-    recipientSet.add(row.email.toLowerCase());
+  const dailySubscribed = (extraRecipients ?? []).filter((row) =>
+    normalizeRecipientTopics((row as { topics?: string[] | null }).topics).includes(
+      "daily_triage",
+    ),
+  );
+  if (dailySubscribed.length > 0) {
+    for (const row of dailySubscribed) recipientSet.add(row.email.toLowerCase());
+  } else {
+    for (const row of gestores ?? []) recipientSet.add(row.email.toLowerCase());
+  }
 
   const totalAmount = items.reduce((acc, item) => acc + item.amount, 0);
 
@@ -251,6 +263,42 @@ export async function getDailyTriageReportSummary(
       emailConfigured: isEmailTransportConfigured(),
     },
   };
+}
+
+/**
+ * Busca apenas os e-mails destinatários do relatório diário (sem rebuscar lote/documentos).
+ */
+export async function listDailyReportRecipientEmails(): Promise<string[]> {
+  const session = await getCurrentSessionContext();
+  if (!session) return [];
+
+  const supabase = await createSupabaseServerClient();
+  const [{ data: gestores }, { data: extraRecipients }] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("email")
+      .eq("role", "gestor")
+      .eq("active", true)
+      .is("deleted_at", null),
+    supabase
+      .from("report_recipients")
+      .select("email, topics")
+      .eq("active", true)
+      .is("deleted_at", null),
+  ]);
+
+  const recipientSet = new Set<string>();
+  const dailySubscribed = (extraRecipients ?? []).filter((row) =>
+    normalizeRecipientTopics((row as { topics?: string[] | null }).topics).includes(
+      "daily_triage",
+    ),
+  );
+  if (dailySubscribed.length > 0) {
+    for (const row of dailySubscribed) recipientSet.add(row.email.toLowerCase());
+  } else {
+    for (const row of gestores ?? []) recipientSet.add(row.email.toLowerCase());
+  }
+  return Array.from(recipientSet);
 }
 
 export async function listReportRecipients(): Promise<
@@ -287,7 +335,7 @@ export async function listReportRecipients(): Promise<
 }
 
 export async function addReportRecipient(
-  rawInput: ReportRecipientInput,
+  rawInput: Partial<ReportRecipientInput> & { name: string; email: string },
 ): Promise<ServiceResult<ReportRecipientRow>> {
   const session = await getCurrentSessionContext();
   if (!session) {
@@ -309,17 +357,34 @@ export async function addReportRecipient(
   }
 
   const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("report_recipients")
     .insert({
       organization_id: session.organization.id,
       created_by: session.userId,
       name: parsed.data.name,
       email: parsed.data.email,
+      topics: parsed.data.topics,
       active: true,
     })
     .select("*")
     .single();
+
+  if (error && (error.code === "42703" || error.code === "PGRST204")) {
+    const fallback = await supabase
+      .from("report_recipients")
+      .insert({
+        organization_id: session.organization.id,
+        created_by: session.userId,
+        name: parsed.data.name,
+        email: parsed.data.email,
+        active: true,
+      })
+      .select("*")
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error) {
     if (error.code === "23505") {
@@ -330,6 +395,58 @@ export async function addReportRecipient(
       error: error.message,
     });
     return { ok: false, error: "Não foi possível adicionar o destinatário." };
+  }
+
+  return { ok: true, data: data! };
+}
+
+export async function updateReportRecipientTopics(
+  id: string,
+  topics: EmailTopic[],
+): Promise<ServiceResult<ReportRecipientRow>> {
+  const session = await getCurrentSessionContext();
+  if (!session) {
+    return { ok: false, error: "Sessão expirada. Faça login novamente." };
+  }
+  if (session.profile.role !== "admin") {
+    return {
+      ok: false,
+      error: "Apenas administradores podem atualizar preferências de e-mail.",
+    };
+  }
+
+  const parsed = updateRecipientTopicsSchema.safeParse({ id, topics });
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Dados inválidos.",
+    };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("report_recipients")
+    .update({ topics: parsed.data.topics })
+    .eq("id", parsed.data.id)
+    .eq("organization_id", session.organization.id)
+    .is("deleted_at", null)
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") {
+      return {
+        ok: false,
+        error:
+          "A coluna 'topics' ainda não existe no banco Supabase. Execute a migration 20261218000019_recipient_email_topics.sql.",
+      };
+    }
+    logger.error("Erro ao atualizar assuntos do destinatário", {
+      organizationId: session.organization.id,
+      id,
+      error: error.message,
+    });
+    return { ok: false, error: "Não foi possível salvar os assuntos do destinatário." };
   }
 
   return { ok: true, data };

@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { EMAIL_TOPIC_IDS } from "@/src/lib/email-topics";
+
+export const emailTopicSchema = z.enum(EMAIL_TOPIC_IDS);
 
 export const reportRecipientInputSchema = z.object({
   name: z
@@ -11,6 +14,12 @@ export const reportRecipientInputSchema = z.object({
     .trim()
     .email("Informe um e-mail válido.")
     .toLowerCase(),
+  topics: z.array(emailTopicSchema).optional().default(["daily_triage"]),
+});
+
+export const updateRecipientTopicsSchema = z.object({
+  id: z.string().uuid("Destinatário inválido."),
+  topics: z.array(emailTopicSchema),
 });
 
 const singleEmailSchema = z.string().trim().email();

@@ -1,4 +1,3 @@
-import { ClipboardList } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getCurrentSessionContext } from "@/src/services/auth.service";
 import { listCondominiums } from "@/src/services/condominium.service";
@@ -10,11 +9,10 @@ import {
   searchTriageDocuments,
 } from "@/src/services/triage.service";
 import {
-  getDailyTriageReportSummary,
   isEmailTransportConfigured,
+  listDailyReportRecipientEmails,
 } from "@/src/services/report.service";
 import { TriageManager } from "@/src/components/triagem/triage-manager";
-import { PageHeader } from "@/src/components/layout/page-header";
 
 export default async function TriagePage() {
   const session = await getCurrentSessionContext();
@@ -28,11 +26,11 @@ export default async function TriagePage() {
     session.profile.role === "operador";
 
   const todayDate = getTodayDateSaoPaulo();
-  const [batchRes, condosRes, historyRes, reportSummaryRes] = await Promise.all([
+  const [batchRes, condosRes, historyRes, defaultRecipients] = await Promise.all([
     getBatchByDate(todayDate),
     listCondominiums(),
-    searchTriageDocuments({}),
-    getDailyTriageReportSummary(todayDate),
+    searchTriageDocuments({ limit: 15 }),
+    listDailyReportRecipientEmails(),
   ]);
 
   let batch = batchRes.ok ? (batchRes.data ?? null) : null;
@@ -51,20 +49,9 @@ export default async function TriagePage() {
   const documents = docsRes?.ok && docsRes.data ? docsRes.data : [];
   const initialHistory =
     historyRes.ok && historyRes.data ? historyRes.data : [];
-  const defaultRecipients =
-    reportSummaryRes.ok && reportSummaryRes.data
-      ? reportSummaryRes.data.recipients
-      : [];
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-4">
-      <PageHeader
-        title="Triagem de Malote"
-        description="Lançamento diário, envio de relatório por e-mail/PDF e consulta de lançamentos."
-        icon={ClipboardList}
-        badge={`${documents.length} no lote`}
-      />
-
+    <div className="mx-auto w-full max-w-[1440px] space-y-5">
       {loadError && (
         <div
           role="alert"

@@ -1,8 +1,22 @@
 import { z } from "zod";
+import { addMonthsClampedIso } from "@/src/lib/alerts-resolver";
 
 const isoDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Informe uma data válida (AAAA-MM-DD).");
+const optionalIsoDate = z
+  .string()
+  .trim()
+  .nullable()
+  .optional()
+  .transform((v) => (v && v.length > 0 ? v : null))
+  .refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), {
+    message: "Informe uma data válida (AAAA-MM-DD).",
+  });
+
+export function calculateMandateEnd(startIso: string, months: number): string {
+  return addMonthsClampedIso(startIso, months);
+}
 const refMonth = z
   .string()
   .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Informe o mês no formato AAAA-MM.");
@@ -126,10 +140,61 @@ export const assemblySchema = z
       .nullable()
       .optional()
       .transform((v) => (v && v.length > 0 ? v : null)),
+    mandate_months: z
+      .preprocess(
+        (v) => (v === "" || v === undefined ? null : v),
+        z.coerce
+          .number()
+          .int("A duração do mandato deve ser um número inteiro.")
+          .min(1, "A duração do mandato deve ser maior que zero.")
+          .max(120, "A duração do mandato deve ser de no máximo 120 meses.")
+          .nullable(),
+      )
+      .optional()
+      .transform((v) => (v === undefined ? null : v)),
+    mandate_start: optionalIsoDate,
+    mandate_end: optionalIsoDate,
   })
-  .refine((d) => d.notice_deadline <= d.assembly_date, {
-    path: ["notice_deadline"],
-    message: "O prazo do edital não pode ser posterior à data da assembleia.",
+  .transform((d) => ({
+    ...d,
+    mandate_end:
+      d.mandate_end ??
+      (d.mandate_months !== null && d.mandate_start
+        ? calculateMandateEnd(d.mandate_start, d.mandate_months)
+        : null),
+  }))
+  .superRefine((d, ctx) => {
+    if (d.notice_deadline > d.assembly_date) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["notice_deadline"],
+        message:
+          "O prazo do edital não pode ser posterior à data da assembleia.",
+      });
+    }
+
+    const hasMandate =
+      d.mandate_months !== null ||
+      d.mandate_start !== null ||
+      d.mandate_end !== null;
+
+    if (hasMandate && d.status !== "realizada") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["mandate_months"],
+        message:
+          "O período do mandato só pode ser preenchido em assembleias realizadas.",
+      });
+    }
+
+    if (d.mandate_start && d.mandate_end && d.mandate_end < d.mandate_start) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["mandate_end"],
+        message:
+          "A data de fim do mandato deve ser igual ou posterior ao início.",
+      });
+    }
   });
 
 export const shipmentCreateSchema = z.object({
@@ -197,6 +262,7 @@ export const notificationRuleSchema = z.object({
     "assembly_notice",
     "sindico_mandate",
     "ago_expected",
+    "certificate_expiring",
   ]),
   days_before: z
     .array(z.coerce.number().int().min(-30).max(365))
@@ -209,7 +275,7 @@ export type InsurancePolicyInput = z.infer<typeof insurancePolicySchema>;
 export type PolicyInstallmentInput = z.infer<typeof policyInstallmentSchema>;
 export type QuotaControlInput = z.infer<typeof quotaControlSchema>;
 export type BalanceSheetInput = z.infer<typeof balanceSheetSchema>;
-export type AssemblyInput = z.infer<typeof assemblySchema>;
+export type AssemblyInput = z.input<typeof assemblySchema>;
 export type ShipmentCreateInput = z.infer<typeof shipmentCreateSchema>;
 export type ShipmentDeliverInput = z.infer<typeof shipmentDeliverSchema>;
 export type NotificationRuleInput = z.infer<typeof notificationRuleSchema>;
